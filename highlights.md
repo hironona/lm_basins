@@ -1,0 +1,34 @@
+# Highlights
+
+- **Residual-shift arrows are not anchor-robust; the sentence activations are not special attractors** (gpt2, layer 0,
+  "The house is big/large/in", spherical). Random anchors in the ' enough'/' and' zones look as much like local sinks
+  as the sentence anchors (local score 0.10-0.42 vs 0.29); 'in' is not a sink (-0.01); fields agree only at mean cos 0.35.
+  Confidence: medium. Status: exploratory (post-hoc local metric, 3 anchors/zone).
+  Evidence: outputs/plateau_plane/gpt2/The_house_is_big_large_in__layer0_spherical_res100_arrows_{fields,scores}.png
+
+- **Plateau zones contract through the layers, but mostly onto a line, not a point** (gpt2, layer 0 -> 12, same prompt).
+  ' the' zone: in-plane spread shrinks 7x by layer 3 (near-point); ' enough'/' and': minor axis 6-13x, major only 2-2.6x,
+  ending on one shared curve through big and large. Same picture with planes through random reference points.
+  Ambient within-zone/total spread halves (0.52-0.69 -> 0.26-0.38 at layer 11) and re-expands at layer 12.
+  Confidence: medium (one prompt, no convergence threshold). Status: exploratory.
+  Evidence: outputs/plateau_plane/gpt2/The_house_is_big_large_in__layer0_spherical_res100_layers_res50_{stack3d,planes,spread}.png
+
+- **PCA effective dimension of plateau zones grows across layers in GPT-2 and Qwen3-0.6B** (two prompts each); k90 2-3 ->
+  4-16 in Qwen3. H3 as operationalized by k90 is not supported, but k90 measures how much the 2D sheet bends, not its
+  intrinsic dimension, so this does not refute H3. Visually, GPT-2 "I hate" zones flow into their anchors' corners.
+  Confidence: medium on the numbers, low on the interpretation. Status: exploratory.
+  Evidence: outputs/plateau_plane/{gpt2,Qwen/Qwen3-0.6B}/*_layers_res50_{spread,planes}.png
+
+- **Trained LMs compress the start-layer neighbourhood into few directions; random-init models do not** (GPT-2, Pythia,
+  two prompts each). Directions with normalized gain gamma >= 0.1 at the ln_final output: trained 4-109 of 768, random
+  init 316-477. Qwen3 / Llama keep 108-373 of 1024 / 2048. Confidence: medium. Status: exploratory.
+  Evidence: outputs/plateau_plane/spectrum_summary.png
+- **Plateau vs boundary points differ mainly in overall gain, not in the number of surviving dimensions** (8 runs):
+  boundary points have 1.2-8.7x larger gains across the spectrum and 2-63x in the top direction; scale-free PR is lower
+  at boundaries. H3 is not supported in its scale-free form. Confidence: low-medium (5-6 points per group). Status: exploratory.
+  Evidence: <map stem>_spectrum.png per run, research_log 2026-11-29 spectrum-models
+  Update 2026-11-29 (spectrum-bands): n_band = #{0.1 <= gamma < 1} is also smaller at low points (8/8 runs,
+  against the user's prediction), and one uniform gain factor per run reproduces the high-point counts.
+  Evidence: outputs/plateau_plane/spectrum_bands.png
+- **The tail of the linear Jacobian spectrum is not real compression**: along the weakest direction the finite-r gain
+  is 4e3-3e4x s_d already at r = 0.01 x anchor triangle. Confidence: high (all 8 runs). Status: exploratory.

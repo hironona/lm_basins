@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Plots for a compute.py result (no model needed):
-    *_jacobian.png  log10 ||d logits / d x||_F with the argmax-token boundaries
+    *_jacobian.png  log10 ||dp / dx||_F (whole map to the next-token probabilities) with the argmax-token boundaries
     *_argmax.png    argmax next token (most frequent tokens; the rest grey)
     *_kl.png        log10 KL(P_a || P_x) for each anchor sentence a
 Run: python experiments/plateau_plane/plot.py outputs/plateau_plane/gpt2/<file>.pt
@@ -61,12 +61,12 @@ def main():
 
     # Jacobian norm
     fig, ax = plt.subplots(figsize=(4.6, 4))
-    im = heatmap(ax, np.log10(data['jacobian_norm'].numpy().reshape(res, res)), u, v)
+    im = heatmap(ax, np.log10(data['prob_jacobian_norm'].numpy().reshape(res, res)), u, v)
     draw_boundaries(ax, u, v, labels)
     label_regions(ax, u, v, labels, names)
     draw_anchors(ax, data)
     style(ax, data)
-    colorbar(fig, im, ax, 'log₁₀ ‖J‖_F (to logits)')
+    colorbar(fig, im, ax, 'log₁₀ ‖∂p/∂x‖_F')
     ax.set_title(title(data))
     save(fig, f"{stem}_jacobian.png")
 

@@ -6,13 +6,12 @@ n_layers = output of the last block). By the causal mask the context positions d
 their activations are fixed and the last token can be pushed through block by block.
 """
 
-from typing import Dict
+from typing import Dict, Optional
 
 import torch
 
 from common.lm import ones_mask, resid_pre
 
-JACOBIAN_CHUNK = 256  # output dims per vmap chunk in jacrev (lower = less memory)
 
 
 @torch.no_grad()
@@ -50,21 +49,37 @@ def forward_from_layer(model, x: torch.Tensor, layer: int, contexts: Dict[int, t
     return x if return_resid else model.unembed(model.ln_final(x[:, None]))[:, 0]
 
 
-def unembed_gram_factor(model) -> torch.Tensor:
-    """C [d, d] with C^T C = W_U W_U^T, so ||W_U^T M||_F = ||C M||_F without a [V, d] Jacobian per point."""
-    w = model.W_U.detach().double()
-    eigvals, eigvecs = torch.linalg.eigh(w @ w.T)
-    return (eigvecs * eigvals.clamp(min=0).sqrt()).T
+def prob_jvp_sq_norms(model, x: torch.Tensor, layer: int, contexts: Dict[int, torch.Tensor],
+                      tangents: torch.Tensor) -> torch.Tensor:
+    """
+    ||J_p(x_i) t_i||^2 for rows x [N, d] and tangents t [N, d], where p = softmax(logits) is the next-token
+    distribution of the whole map `layer` -> probabilities and J_p = dp/dx [V, d] (one forward-mode pass) -> [N].
+    """
+    f = lambda z: torch.softmax(forward_from_layer(model, z, layer, contexts), dim=-1)  # noqa: E731
+    _, dp = torch.func.jvp(f, (x,), (tangents,))
+    return dp.double().pow(2).sum(-1)
 
 
-def jacobian_norm_to_logits(model, x: torch.Tensor, layer: int, contexts: Dict[int, torch.Tensor],
-                            gram: torch.Tensor) -> torch.Tensor:
-    """Frobenius norm of d logits / d x (last token, `layer` -> logits) at each point x [B, d] -> [B]."""
-    gram = gram.to(x.device, x.dtype)
-
-    def f(z):  # samples are independent, so the Jacobian of the batch sum is the per-sample Jacobian
-        resid = forward_from_layer(model, z, layer, contexts, return_resid=True)
-        return (model.ln_final(resid[:, None])[:, 0] @ gram.T).sum(0)
-
-    jac = torch.func.jacrev(f, chunk_size=JACOBIAN_CHUNK)(x)  # [d, B, d]
-    return torch.linalg.matrix_norm(jac.permute(1, 0, 2).double(), ord='fro').detach()
+def prob_jacobian_norm(model, x: torch.Tensor, layer: int, contexts: Dict[int, torch.Tensor],
+                       n_probes: Optional[int] = None, generator: Optional[torch.Generator] = None,
+                       rows: int = 256) -> torch.Tensor:
+    """
+    Frobenius norm of the Jacobian of the whole map (`layer` -> next-token probabilities) at each point x [B, d] -> [B]
+    (float64). By the chain rule this is the norm of the product of all block Jacobians, not a product of their norms.
+        n_probes None: exact, ||J||_F^2 = sum_i ||J e_i||^2 over the d standard-basis vectors (d forward-mode passes).
+        n_probes k:    Hutchinson estimate, ||J||_F^2 ~ (1/k) sum_j ||J z_j||^2 with Rademacher z_j (unbiased; relative
+                       std of the squared norm <= sqrt(2/k)).
+    """
+    b, d = x.shape
+    if n_probes is None:
+        tangents = torch.eye(d, device=x.device, dtype=x.dtype).expand(b, d, d)
+    else:
+        signs = torch.randint(0, 2, (b, n_probes, d), generator=generator, device='cpu')
+        tangents = (signs * 2 - 1).to(x.device, x.dtype)
+    k = tangents.shape[1]
+    points = x[:, None].expand(b, k, d).reshape(-1, d)
+    tangents = tangents.reshape(-1, d)
+    sq = torch.cat([prob_jvp_sq_norms(model, points[s:s + rows], layer, contexts, tangents[s:s + rows])
+                    for s in range(0, points.shape[0], rows)]).reshape(b, k)
+    sq = sq.sum(1) if n_probes is None else sq.mean(1)
+    return sq.sqrt()

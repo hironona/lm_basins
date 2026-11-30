@@ -43,12 +43,19 @@ without internet. All commands run from the project root. `--set key=value` over
 
 Three sentences `prefix + " " + word` give three last-token activations at layer L. On a grid over the surface through
 them (`flat` plane, or a `spherical` slerp-like surface whose edges from the first anchor are slerp paths with linearly
-interpolated norm), every point gets its argmax next token, ‖d logits / d x‖_F, and KL(P_a ‖ P_x) to each anchor a.
+interpolated norm), every point gets its argmax next token, ‖∂p/∂x‖_F (Jacobian of the whole map from layer L to the
+next-token probabilities; Hutchinson estimate, exact with `jacobian_probes=null`), and KL(P_a ‖ P_x) to each anchor a.
 
 ```bash
 python experiments/plateau_plane/compute.py --set layer=6 surface=flat
 python experiments/plateau_plane/plot.py outputs/plateau_plane/gpt2/<file>.pt
 ```
+
+Follow-ups on the same surface (each has a compute and a plot script):
+`arrows_*` (residual-shift arrows for any anchor), `layers_*` (trajectories of the grid through the layers, planes through
+the anchors or random points), `spectrum_*` (singular value spectra of the start -> layer-l Jacobian at chosen start points,
+finite-radius checks, random-init control). `run_models.sh` computes the sensitivity maps for GPT-2, Pythia-160m,
+Qwen3-0.6B and Llama-3.2-1B on two prompts, and `run_spectra.sh` the spectra on top of them.
 
 ## steering_basins
 

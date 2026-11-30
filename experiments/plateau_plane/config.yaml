@@ -7,3 +7,27 @@ surface: spherical                   # flat (affine plane) | spherical (slerp-li
 resolution: 100                      # grid points per axis
 margin: 0.5                          # padding around the anchors, as a fraction of their bounding box
 batch_size: 64                       # grid points per Jacobian batch
+jacobian_probes: 32                  # Rademacher probes for ||dp/dx||_F (null = exact, d passes per point)
+seed: 0                              # probes
+# arrows_compute.py / arrows_plot.py (anchor robustness of the residual-shift arrows)
+arrows:
+  n_random: 3                        # random anchors per argmax zone (and uniformly over the grid, as a control)
+  seed: 0
+  batch_size: 512                    # grid points per forward batch (no Jacobian)
+# layers_compute.py / layers_plot.py (trajectories of the surface's points through the layers)
+layers:
+  resolution: 50                     # start-grid points per axis (same extent as the plateau_plane grid)
+  show: auto                         # layers drawn as planes: auto = 5 evenly spaced, or a list (metrics use every layer)
+  lines_per_zone: 150                # trajectories drawn per zone in the 3D figure
+  seed: 0                            # random reference points of the control planes
+# spectrum_compute.py / spectrum_plot.py (plane-free compression: Jacobian spectra from the start layer)
+spectrum:
+  n_low: 6                           # grid points from the low-sensitivity quantile (plateau interior)
+  n_high: 6                          # grid points from the high-sensitivity quantile (sensitive boundary)
+  quantile: 0.2                      # bottom / top fraction of log10 ||dp/dx||_F on the map
+  n_random_init: 12                  # random grid points for the random-init control
+  n_sv_dirs: 10                      # log-spaced right singular vectors probed at finite r
+  n_random_dirs: 8                   # random unit directions probed at finite r
+  radii: [0.01, 0.03, 0.1, 0.3, 1.0] # x start-layer anchor triangle size
+  chunk: 256                         # basis tangents per forward-mode batch
+  seed: 0

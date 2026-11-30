@@ -3,7 +3,8 @@
 Sample last-token activations on a surface (plane or slerp-like sphere) through the activations of three sentences
 at a source layer, and at every grid point compute
     - the argmax next token,
-    - the Frobenius norm of the Jacobian d logits / d activation (source layer -> logits),
+    - the Frobenius norm of the Jacobian dp / dx of the whole map from the source layer to the next-token
+      probabilities p = softmax(logits) (Hutchinson estimate with `jacobian_probes` Rademacher probes; exact if null),
     - KL(P_a || P_x) between the next-token distribution at each anchor sentence a and at the point x.
 Writes one .pt file for plot.py (which needs no model). Run from the project root:
     python experiments/plateau_plane/compute.py [--set layer=6 surface=flat]
@@ -19,8 +20,7 @@ from tqdm import tqdm
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 from common.config import get_device, load_config  # noqa: E402
-from common.last_token import (anchor_activations, forward_from_layer, jacobian_norm_to_logits,  # noqa: E402
-                               unembed_gram_factor)
+from common.last_token import anchor_activations, forward_from_layer, prob_jacobian_norm  # noqa: E402
 from common.lm import encode, load_model  # noqa: E402
 from common.metrics import next_token_kl  # noqa: E402
 from common.surfaces import build_surface, grid_coords, make_plane_grid  # noqa: E402
@@ -70,7 +70,7 @@ def main():
     points = surface.to_ambient(coords).float()
     print(f"{config['model']}, layer {layer}, {config['surface']} surface, {points.shape[0]} points on {device}")
 
-    gram = unembed_gram_factor(model).to(device)
+    generator = torch.Generator().manual_seed(config['seed'])
     labels, jac_norms, kl = [], [], []
     for start in tqdm(range(0, points.shape[0], config['batch_size']), desc='grid'):
         x = points[start:start + config['batch_size']]
@@ -78,7 +78,7 @@ def main():
             logits = forward_from_layer(model, x, layer, contexts)
         labels.append(logits.argmax(-1).cpu())
         kl.append(next_token_kl(anchor_log_probs, logits).cpu())
-        jac_norms.append(jacobian_norm_to_logits(model, x, layer, contexts, gram).cpu())
+        jac_norms.append(prob_jacobian_norm(model, x, layer, contexts, config['jacobian_probes'], generator).cpu())
     labels, kl = torch.cat(labels), torch.cat(kl, dim=1)
 
     anchor_labels = anchor_logits.argmax(-1).cpu()
@@ -90,7 +90,7 @@ def main():
         'anchor_labels': anchor_labels,  # [3] argmax next token of each sentence
         'labels': labels,  # [N] argmax next token
         'token_strings': {i: model.to_string([i]) for i in token_ids},
-        'jacobian_norm': torch.cat(jac_norms).float(),  # [N] ||d logits / d x||_F
+        'prob_jacobian_norm': torch.cat(jac_norms).float(),  # [N] ||dp / dx||_F (whole map, probabilities)
         'kl': kl.float(),  # [3, N] KL(P_a || P_x) in nats
     }
     path = output_path(config, args.output_dir)
