@@ -1,0 +1,46 @@
+# Steering-VAT pilot (research_log.md, plan 2026-12-09 + addenda 1-2). Qwen3-1.7B, en->zh steering vector.
+model: Qwen/Qwen3-1.7B     # chat model, thinking disabled
+dtype: bfloat16
+seed: 0                    # seed of the random direction u (training seeds are given on the command line)
+n_docs: 256                # Wikipedia articles per language for v_k
+n_c: 256                   # paired chat prompts for c_k
+n_eval: 64                 # held-out pairs: en side = steering eval prompts, zh side = natural Chinese prompts
+sweep_layers: [8, 11, 14, 17]   # E0: candidate steering layers (of 28)
+layer: null                # steering layer l (null in E0: chosen by the sweep)
+layer_offset: 4            # l' = l - layer_offset for the transfer direction
+s_grid: {min: 0.02, max: 4.0, n: 24}   # offset norm s rbar_l, log-spaced s
+n_gen: 24                  # greedy tokens labeled en / zh / other
+n_nat: 48                  # greedy tokens on the natural Chinese prompts
+n_kl: 8                    # KL8: teacher-forced positions
+n_coll: 32                 # collateral KL(M0 || M) positions along M0's greedy response
+go: {frac_finite: 0.8, c_perp_frac: 0.5}
+
+train:
+  n_train: 4096
+  resp_tokens: 128         # M0 greedy response length cap (on-policy targets)
+  steps: 600
+  micro_batch: 8
+  grad_accum: 2            # 16 sequences per step
+  lr: 1.0e-4
+  warmup_lr: 30
+  warmup_s: 100            # upper bound of s rises linearly to s_hi_factor * s50_M0(v) over these steps
+  s_hi_factor: 2.0
+  lam: 1.0                 # weight of the anchor KL(p0 || p_theta(x))
+  lora: {r: 16, alpha: 32, targets: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]}
+  grad_clip: 1.0
+  recompute_v_every: 100
+  abort_anchor_kl: 0.5     # nats / token, checked from step 50
+  check_step: 200          # sign-of-life zh rate along v at s50_M0 on 16 eval prompts
+  log_every: 10
+
+quick:                     # --quick: tiny end-to-end test
+  n_docs: 8
+  n_c: 8
+  n_eval: 8
+  sweep_layers: [8, 14]
+  s_grid: {min: 0.05, max: 4.0, n: 4}
+  n_gen: 8
+  n_nat: 8
+  n_coll: 8
+  train: {n_train: 32, resp_tokens: 16, steps: 6, warmup_lr: 2, warmup_s: 3, recompute_v_every: 3, check_step: 4,
+          log_every: 1}

@@ -32,3 +32,11 @@
   Evidence: outputs/plateau_plane/spectrum_bands.png
 - **The tail of the linear Jacobian spectrum is not real compression**: along the weakest direction the finite-r gain
   is 4e3-3e4x s_d already at r = 0.01 x anchor triangle. Confidence: high (all 8 runs). Status: exploratory.
+
+- **Steering-VAT raises the en->zh steering threshold 4x, but stays within what rank-1 ablation predicts** (Qwen3-1.7B,
+  LoRA, l = 14, 3 seeds). s50 along v 0.060 -> 0.22-0.24 (about 2x the largest training push); KL8 along v at s0 falls to
+  0.4-0.5% of M0, random directions unchanged (K(u) 0.98-1.11). Along c_perp M1 gains 1.8-2.0x vs 3.2x for M0abl
+  (E = -0.7 to -0.8); from l' = 10 and on natural Chinese prompts M1 behaves like M0abl (Chinese prompts answered in
+  English, 0.95 -> 0.00). M0 amplifies a v push (rho_k ~ 0.9, ||Delta h|| x82); M1 damps it below passive in layers 15-20.
+  Confidence: medium. Status: exploratory (one model, one layer, no adaptive attack).
+  Evidence: /bucket/YamadaU/nonaka/lm_basins/results/lm_basins-vat-plot-4864960/plots/{curves,kl8,rho}.png, research_log N11-N14

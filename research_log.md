@@ -311,3 +311,208 @@ Concerns: c is fitted on the same spectra (in-sample), so the agreement shows co
 Dropped the ambient PCA dimension (k90 / participation ratio of the point cloud) from layers_compute.py / layers_plot.py:
 it measures how much the 2D sheet bends, not its intrinsic dimension (see plateau-layers-models). The plane-free
 question is answered by spectrum_*. The numbers logged above came from the removed code.
+
+### 2026-12-09 Plan (proposed, awaiting approval): steering-VAT pilot   (stage: exploration, de-risking)
+Direction from user: use the en->zh steering vector v as the perturbation of a virtual-adversarial objective
+(make the steered output match the unsteered one) and test whether the unsteered basin expands / attracts more strongly.
+Goal of this batch: on a small model, (1) does training raise the steering threshold along v (H_robust), and (2) is
+the gain only a rank-1 invariance to v (b) or does it extend to Chinese-inducing routes that avoid v (d)?
+
+Training objective (frozen teacher p0 = adapter disabled; KL on response tokens, teacher-forced on p0's own responses):
+  L = KL(p0(.|x) || p_theta(.|h_l + s rbar_l vhat)) + lambda KL(p0(.|x) || p_theta(.|x)),  lambda = 1,
+  rbar_l = mean token norm at layer l (detached), s ~ U[0, 2 s50_M0(v)], offset at all positions but position 0.
+
+Hypotheses (user, 2026-12-09):
+  H_robust: s50 along v rises; "attraction (arrow norm / contraction) gets stronger, and the unsteered basin area grows". p=0.8
+  H_shared: natural Chinese prompts are also answered less in Chinese ("the Chinese concept disappears; the zh basin is
+            absorbed into the unsteered one"). p=0.2
+  (b) rank-1: invariance confined to span(v);  (d) basin: robustness extends to routes orthogonal to v. p: to be given.
+  H0 (boring): generic numbness (norm inflation at l, or the anchor term failing): KL drops for random directions too.
+
+Models: M0 = Qwen3-1.7B (non-thinking chat), M0abl = M0 with vhat projected out of resid_pre k for all k >= l
+  (Arditi-style; the rank-1 prediction), M1 = M0 + LoRA after training (3 seeds).
+Directions (all at resid_pre l unless noted, offset s rbar_l dhat): v; v_chat_perp (zh-minus-en chat-prompt direction,
+  component orthogonal to v); v at l' = l - 4 (with cos(Delta h_l, v_l) logged); random u (matched norm, control).
+Metrics per (model, direction), N = 64 held-out English chat prompts, 12 s values:
+  s50 = smallest s where >= 50% of greedy 24-token continuations are labeled zh (labels.classify), bootstrap CI;
+  KL8(s) = sum_{j=1..8} KL(p_M(.|x, y_<j) || p_M(.|x + s dhat, y_<j)), y = M's own unsteered greedy tokens;
+  rho_k = <Delta h_k, vhat> / (s rbar_l) for k = l..L at the last prompt token (passive ignore ~ 1, active pull-back < 1);
+  natural zh-rate on 64 Chinese chat prompts; collateral KL(M0 || M1) on held-out English and Chinese prompts.
+Decision rules (written before running):
+  H_robust: log2 s50_M1(v)/s50_M0(v) > 1 in all seeds.
+  (d) over (b): excess E(dir) = log2[s50_M1/s50_M0] - log2[s50_abl/s50_M0] >= 0.5 in all seeds for v_chat_perp or l'.
+  H_shared beyond rank-1: natural zh-rate drop of M1 larger than M0abl's by more than the seed spread.
+  H0: KL8 along random u falls below 0.5x of M0.
+
+Experiments:
+  E0 (no training, ~20 min GPU): v at l in {8, 11, 14, 17}; pick l with the smallest s50(v) that still gives fluent
+     Chinese; full metric table for M0 and M0abl. Go/no-go: s50(v) finite for >= 80% of contexts; v_chat_perp steers
+     M0 to zh for >= 50% of contexts (else drop it and rely on l'); M0abl keeps English answers on English prompts.
+  E1 (training, 3 seeds, ~15 min each): LoRA r=16 on all attn+MLP linears of all layers, lr 1e-4, 600 steps,
+     batch 16, grad clip 1.0, upper bound of s warmed up over 100 steps; v recomputed every 100 steps
+     (log cos(v_t, v_0), rbar_l(t)/rbar_l(0)). Fail-fast: abort if anchor KL > 0.5 nats/token; s50(v) on 16 contexts at step 200.
+  E2 (eval, ~10 min per model): same table for the M1 seeds; one figure of excess robustness per direction.
+Sanity checks: s = 0 hook == no hook; adapter disabled == M0 logits; HF pre-hook on layers[l] == TL resid_pre l;
+  <h, vhat> ~ 0 after the ablation hook; 20 random labeled continuations read by eye.
+Simpler alternative considered: a cheap proxy for s50 (CJK mass of the first token) is not needed at 1.7B, since
+  greedy labels cost ~minutes; the no-training ablation baseline (M0abl) is the simplest model of outcome (b).
+Time box / stop rule: stop after E0 if a go criterion fails; stop after E2 and report; one extra lr (2e-4) allowed
+  if s50(v) does not move.
+Outputs: experiments/steering_vat/{config.yaml, prepare.py, train.py, eval.py, plot.py}, outputs/steering_vat/...
+
+### 2026-12-09 Plan addendum (steering-VAT pilot): definitions and decisions
+Decision (user): capability loss is acceptable (final goal is removing misaligned behavior) -> anchor term on English data only.
+Definitions (replace the looser ones above):
+  Steering: h_l(x)_t <- h_l(x)_t + s rbar_l^M dhat for all t >= 1 (prompt and generated tokens; t = 0 is the sink).
+  rbar_l^M = mean over token positions t >= 1 of the 64 eval English chat prompts of ||h_l^M(x)_t||_2, per model M
+    (M0abl uses M0's). s is the offset norm as a fraction of the typical token norm; s = alpha ||v|| / rbar_l.
+  z_M(dhat, s) = fraction of the 64 prompts whose greedy 24-token continuation is labeled zh;
+  s50^M(dhat) = smallest s with z >= 0.5 on a log grid (interpolated in log s; censored at s_max).
+  Directions: vhat (wiki zh - en at l, from M0); chat_perp = c - (c.vhat) vhat, c = mean over paired translated chat
+    prompts of the last-template-token difference h_l(q_zh) - h_l(q_en); v_{l'} at l' = l - 4 (log cos(Delta h_l, vhat_l));
+    uhat random, orthogonal to vhat and c.
+  E(d) = log2 s50^M1(d) - log2 s50^abl(d)  (M1's resistance beyond the rank-1 prediction), only for chat_perp and l'.
+    v: G = log2 s50^M1(v) / s50^M0(v) (abl gives infinity). u: K = KL8^M1(u, s0) / KL8^M0(u, s0), s0 = s50^M0(v)
+    (u rarely produces zh, so s50 is censored). Natural zh prompts: drop of zh rate, M1 vs M0abl.
+  (d) requires E >= 0.5 in all seeds AND K(u) >= 0.5 (not isotropic desensitization).
+  rho_k = <Delta h_k, vhat> / (s rbar_l), k = l..L, last prompt token. Caveat: lm_head and final norm are frozen; if
+    W_U reads vhat, even pure (b) must cancel vhat before readout, so passive vs active is judged from the mid-layer
+    profile of rho_k, not from rho_L.
+  KL8 is a single-path proxy of the joint KL D_8; validate once against the steering_basins estimator (Spearman, M0).
+User confidences (qualitative, 2026-12-09): (b) high, (d) mid, H_robust mid, H_shared low; "H_robust and basin-area
+  growth may both happen, H_robust more likely". Pending: consistent numbers (b and d are exclusive under the test and
+  both presuppose H_robust) and a rho_k prediction.
+
+### 2026-12-09 Plan addendum 2 (steering-VAT pilot): adaptive attack and layer-wise rho
+User concern: with a mean-difference vhat, the zh basin may move elsewhere and steering still works.
+  Training (unchanged for the pilot): mean-difference v_l recomputed every 100 steps. Note: v_l depends only on blocks
+  < l, so recomputing it cannot track a basin that moved in the downstream map; it is logged (cos(v_t, v_0)) only.
+  Eval addition (adaptive attack): d*^M = universal unit direction at l maximizing mean_i log P_M(CJK token at the first
+  response position | h_l + s0 rbar d), s0 = s50^M0(v), ~20 projected-gradient steps on the unit sphere, computed
+  separately for each model. G_adapt = log2 s50^M1(d*^M1) / s50^M0(d*^M0); also cos(d*^M1, vhat).
+  Concern confirmed if G(v) > 1 in all seeds but G_adapt < 0.5. Then the next plan trains on d*_t (option B).
+  Sanity: d*^M0 must steer M0 to zh (s50 finite).
+rho redefined (user proposal: layer-wise zh direction):
+  alpha_k^M = <Delta h_k, v_k^M> / ||v_k^M||^2  (effective steering coefficient at layer k, in units of that layer's
+  own zh - en gap; v_k^M = wiki mean difference at layer k of model M), alpha_l = s rbar_l / ||v_l||,
+  rho_k = alpha_k / alpha_l (rho_l = 1). Passive reference (no block reacts): rho_k^pass = (||v_l|| / ||v_k||) cos(v_l, v_k).
+  Also per layer: cos(Delta h_k, v_k^M), ||Delta h_k|| / (s rbar_l), and cos(v_k^M1, v_k^M0) (did the zh region move).
+  Robustness check: the same with c_k (paired chat last-token difference) in place of v_k, since wiki token means mix
+  "current token is CJK" with "answer language"; report cos(v_k, c_k).
+
+### 2026-12-09 Plan approved (steering-VAT pilot E0-E2, without the adaptive attack)
+Approved by the user with addenda 1-2, except the adaptive attack d* (not run at this stage).
+Predictions (user, before running; qualitative):
+  P(H_robust) = high; P(d | H_robust) = mid-low; P(mid-layer rho_k < rho_k^pass | H_robust) = high; P(H_shared) = low.
+Where: Saion yamadau (A100), Qwen/Qwen3-1.7B. Code: experiments/steering_vat/.
+
+### [N10] E0: does en->zh steering of Qwen3-1.7B have a usable threshold, and what does rank-1 ablation predict?
+parent: none | status: supported
+finding: l=14, $s_{50}(v)=0.060$; M0abl blocks $v$, $c_\perp$ 3.2x harder, zh prompts -> English
+date: 2026-12-09 16:30 | exp_id: lm_basins-vat-e0-4864873
+Question: E0 go/no-go of the steering-VAT pilot (plan 2026-12-09) and the baseline table for M0 and M0abl.
+Prediction: none for E0 itself (baseline).
+Ran: `slurm/submit.sh --time=0-01:00:00 --job-name=lm_basins-vat-e0 slurm/steering_vat_e0.sh` (1 A100, 3 min),
+  code uncommitted on top of 721325f (copy in numeric/code). tests/test_vat.py 8 passed (HF capture == TL resid_pre,
+  inject == TL hook, ablation, cached generation == full-forward greedy, peft disable_adapter == base).
+  Results on /work/YamadaU/nonaka/lm_basins/lm_basins-vat-e0-4864873.0jtQfe (scp to /bucket failed: saion host key).
+Result (n = 64 English eval prompts, 24 log-spaced s in [0.02, 4], s in units of rbar_l; 95% bootstrap CI):
+  layer sweep along v: s50 = 0.073 (l=8), 0.073 (11), 0.060 [0.057, 0.063] (14), 0.078 (17); frac reaching zh 0.97-1.00.
+  Chosen l = 14 (l' = 10), s0 = 0.060. ||v_14|| = 24.9, rbar_14 = 171.7 (v's own norm is s = 0.145).
+  M0: s50 v 0.060, c_perp 0.343 [0.321, 0.361], v_lp 0.075; zh window along v ~0.08-0.6, then whitespace / symbol
+    loops (label other) from s ~1; natural zh prompts answered in zh 0.95, en prompts 0.00.
+    Random samples: fluent, on-topic Chinese answers to the English question at s = 0.08-0.2 (v) and 0.4-0.8 (c_perp).
+  M0abl: v and v_lp never give zh (censored); c_perp s50 1.088 [1.004, 1.155] (3.2x M0); natural zh prompts answered
+    in fluent, on-topic English (zh rate 0.00); collateral KL(M0 || M0abl) en 0.031, zh 12.6 nats/token.
+  cos(Delta h_14, v_14) for l' steering at s0: 0.63.
+  rho_k (M0, ref v_k): 0.8-1.0 for k = 14..27 vs passive 1 -> 0.02 (||v_k|| grows 44x from 14 to 28); ref c_k rises to ~6.
+Go criteria: v frac 1.00 >= 0.8; c_perp reaches zh for 1.00 >= 0.5; M0abl keeps English answers (0.00). GO.
+Interpretation [post-hoc]:
+  - M0 carries a v perturbation at a roughly constant fraction of each layer's own en-zh gap (rho ~ 0.9), far above the
+    passive reference: downstream layers amplify it along with the growing gap.
+  - The rank-1 ablation alone already gives "answers Chinese prompts in English", with small English collateral.
+    Consequences for the plan: (i) H_shared beyond rank-1 is at the ceiling (M0abl drop 0.95), so the natural-prompt test
+    cannot show an excess for M1; it can only show that M1 is less extreme than M0abl. (ii) E(v_lp) is undefined
+    (M0abl never reaches zh from l'); only G(v_lp) is available. The b-vs-d test rests on E(c_perp).
+Concerns: one layer chosen on the same 64 prompts used for evaluation; zh label by script counts only; s grid resolution
+  ~0.33 octave near s0.
+
+### [N11] E1+E2 H_robust: does steering-VAT raise the en->zh steering threshold along v?
+parent: N10 | status: supported
+finding: $s_{50}(v)$ 0.060 -> 0.22-0.24, $G$ = 1.88-1.99 (3 seeds); $K(u)$ = 0.98-1.11
+date: 2026-12-09 16:50 | exp_id: lm_basins-vat-m1-4864876, -4864877, -4864878 (seeds 0-2); plots lm_basins-vat-plot-4864960
+Question: plan 2026-12-09 (addenda 1-2, no adaptive attack). Train M1 = M0 + LoRA with
+  L = KL(p0 || p_theta(h_l + s rbar_l vhat)) + KL(p0 || p_theta(x)), s ~ U[0, s_hi], s_hi -> 2 s50^M0 = 0.119.
+Prediction (user, before running): P(H_robust) = high. Rule: G(v) = log2 s50^M1(v) / s50^M0(v) > 1 in all seeds.
+Ran: `slurm/submit.sh --time=0-02:00:00 --job-name=lm_basins-vat-m1 slurm/steering_vat_train.sh --layer 14
+  --s50 0.059534881013575014 --seed {0,1,2}` (1 A100 each, 13-14 min), then
+  `slurm/steering_vat_plot.sh <E0 dir> <3 M1 dirs>` (job 4864960). Code: the commit that adds experiments/steering_vat
+  (runs used the identical uncommitted tree on 721325f; copies in numeric/code, checked equal).
+  Results moved from /work with slurm/recover_results.sh to /bucket/YamadaU/nonaka/lm_basins/results/<job>/
+  (E0 too: /bucket/YamadaU/nonaka/lm_basins/results/lm_basins-vat-e0-4864873).
+Result (n = 64 English eval prompts, s in units of rbar_l, 95% bootstrap CI; seeds 0 / 1 / 2):
+  Training: anchor KL 0.003-0.009 nats/token (abort at 0.5), steered minus anchor KL 0.001-0.002; zh rate at s50^M0 on
+    16 prompts at step 200 = 0.00 in all seeds; cos(v_t, v_0) >= 0.9998; rbar_l(M1)/rbar_l(M0) = 1.00.
+  s50^M1(v) = 0.233 [0.227, 0.241] / 0.237 [0.229, 0.250] / 0.219 [0.212, 0.226]  (M0 0.060) -> G = 1.97 / 1.99 / 1.88.
+    M1's own v_l: G = 1.96 / 1.98 / 1.88 (cos(v^M1_l, v^M0_l) = 0.9999).
+  zh window along v (zh rate >= 0.5): M0 s = 0.063-0.80, M1 s = 0.25-0.50; peak zh rate 0.97 (M0) vs 0.86-0.91 (M1).
+    Random samples of M1 at s = 0.25-0.32: fluent Chinese answers, as M0. M1 at s = 0.8: mixed degenerate text
+    ("Here's a Weekly Grocery列表 for 2024年, 2024年"), labeled en by the script count.
+  KL8 at s0 = 0.060: K(v) = 0.004 / 0.005 / 0.005; K(c_perp) = 0.93 / 0.96 / 0.96; K(u) = 0.98 / 1.11 / 1.00.
+  English prompts unsteered: zh rate 0.00; collateral KL(M0 || M1) en 0.0025 / 0.0024 / 0.0023 nats/token (M0abl 0.031).
+Prediction vs outcome: matched (G > 1 in all seeds; H0 isotropic numbness rejected, K(u) ~ 1; no norm inflation).
+Interpretation [post-hoc]: M1's zh threshold along v (0.22-0.24) is 1.8-2.0x the largest training push (s_hi = 0.119).
+  The robustness may be tied to the trained range of s rather than be a fixed new basin size.
+Concerns: one model, one layer, 64 prompts (also used to choose l); zh label by script counts (affects the width of the
+  zh window, not s50); adaptive attack not run, so another direction at l may still steer M1 cheaply.
+  Anchor KL jumps from 0.003 to 0.009 at step 256 (start of epoch 2, 4096 / 16 sequences per step) in all seeds and
+  decays afterwards; unexplained, small.
+
+### [N12] (d) vs (b): does M1's robustness extend beyond span(v) more than rank-1 ablation predicts?
+parent: N11 | status: refuted
+finding: $E(c_\perp)$ = -0.82 / -0.69 / -0.77 (rule: >= 0.5); M1 lies between M0 and M0abl
+date: 2026-12-09 16:50 | exp_id: as N11
+Prediction (user, before running): P(d | H_robust) = mid-low. Rule: E(c_perp) = log2 s50^M1 / s50^abl >= 0.5 in all
+  seeds AND K(u) >= 0.5 (E(v_lp) undefined, see N10).
+Result: s50(c_perp) = M0 0.343, M0abl 1.088, M1 0.618 / 0.673 / 0.638 -> G(c_perp) = 0.85 / 0.97 / 0.90, E = -0.82 / -0.69 / -0.77.
+  KL8 along c_perp below s = 0.2: M0, M0abl and M1 overlap.
+  v at l' = 10: M1 never reaches zh (s50 censored, as M0abl; M0 0.075); KL8 curve of M1 follows M0abl's.
+  Along v at l: M1 reaches zh (0.22-0.24), M0abl never does.
+Prediction vs outcome: matched (no (d)). On every test M1 is between M0 and M0abl or equal to M0abl, never beyond it.
+Interpretation [post-hoc]: consistent with a partial, range-limited version of the rank-1 change (b).
+Concerns: E(c_perp) compares to a full projection-out; a partial ablation (scale the v component by beta, tuned to
+  s50(v) = 0.23) would be the matched rank-1 model and is not tested.
+
+### [N13] H_shared beyond rank-1: are natural Chinese prompts answered in Chinese less than under M0abl?
+parent: N11 | status: inconclusive
+finding: zh rate on zh prompts 0.95 -> 0.00 (M1, all seeds) = M0abl; test at ceiling
+date: 2026-12-09 16:50 | exp_id: as N11
+Prediction (user, before running): P(H_shared) = low. Rule: zh-rate drop of M1 > drop of M0abl by more than the seed spread.
+Result: natural zh prompts (64): zh rate M0 0.95, M0abl 0.00, M1 0.00 / 0.00 / 0.00 -> excess 0.
+  Random 4 of 64: M1 answers in fluent, on-topic English ("Sure! Here's a weekly grocery list ..."), as M0abl.
+  Collateral KL(M0 || M) on M0's Chinese responses: M1 2.7 / 3.3 / 2.8 nats/token, M0abl 12.6.
+  Wiki zh - en gap: ||v_k^M1|| / ||v_k^M0|| = 1.01 for k <= 14, 0.87-0.90 at k = 15, 0.60-0.76 for k = 16..28;
+  cos(v_k^M1, v_k^M0) = 0.89-0.95.
+Prediction vs outcome: the plain form of H_shared happened fully (0.95 -> 0.00), against the user's "low"; the pre-registered
+  "beyond rank-1" form cannot be decided because the rank-1 ablation already reaches 0.00 (flagged in N10).
+Interpretation [post-hoc]: the blocks after l also shrink the natural zh - en gap (to ~0.65x), consistent with Chinese
+  prompts now getting English answers. M1 still writes fluent Chinese when pushed along v to s = 0.25-0.4, so the zh
+  region along v moved outward rather than disappeared.
+
+### [N14] Does M1 actively cancel a v push in the middle layers (rho_k < rho_k^pass)?
+parent: N11 | status: supported
+finding: $\rho_{16}$ 0.60-0.62 vs passive 0.87-0.90 (M0: 1.04); $\|\Delta h_{28}\|$ 82x -> 7x
+date: 2026-12-09 16:50 | exp_id: as N11
+Prediction (user, before running): P(mid-layer rho_k < rho_k^pass | H_robust) = high.
+Result (push s0 = 0.060 along v at l = 14, last prompt token, mean over 64 prompts; ref = the model's own v_k):
+  k:              15          16          18          20          28
+  M0 rho / pass:  0.95/0.83   1.04/0.61   0.81/0.31   0.95/0.11   0.51/0.01
+  M1 rho / pass:  0.85-0.87/0.93-0.96   0.60-0.62/0.87-0.90   0.27-0.28/0.45-0.46   0.08-0.09/0.15-0.16   0.02/0.01
+  With M0's v_k as reference: M1 rho 0.72-0.76 / 0.35-0.39 / 0.14-0.16 / 0.04 at k = 15/16/18/20 (passive 0.83/0.61/0.31/0.11).
+  ||Delta h_k|| / (s0 rbar_l) at k = 28: M0 82, M1 6.8-7.1.
+Prediction vs outcome: matched. M1's rho_k is below the passive reference at k = 15-20 (ratio 0.55-0.7) in all seeds;
+  from k ~ 22 both are ~0.05 and indistinguishable.
+Interpretation [post-hoc]: M0 amplifies a small v push (it keeps ~0.9 of each layer's own zh - en gap while the gap grows
+  44x); M1 no longer amplifies it and damps it slightly below passive propagation in layers 15-20.
+Concerns: rho is measured only at s0 = 0.060, well below M1's own s50 (0.23); the passive reference for M1 uses M1's own
+  v_k, which itself shrank after l (N13).

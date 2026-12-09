@@ -39,6 +39,21 @@ uv run pytest            # tiny random Qwen3: TransformerLens == HF, joint KL vs
 Models come from the Hugging Face cache. Set `HF_HUB_CACHE=<dir>` to use another cache, and set `HF_HUB_OFFLINE=1` on machines
 without internet. All commands run from the project root. `--set key=value` overrides any config entry.
 
+## steering_vat
+
+Pilot of steering-vector adversarial training (research_log.md, 2026-12-09): LoRA on Qwen3-1.7B with the loss
+KL(p0(x) ‖ p_θ(h_l + s r̄_l v̂)) + λ KL(p0(x) ‖ p_θ(x)) on M0's own responses (p0 = adapter disabled), then the
+steering threshold s50 along v̂, the chat direction ĉ⊥ (⟂ v̂) and v̂ of layer l−4, compared with M0 and the rank-1
+baseline M0abl (v̂ projected out of every layer ≥ l); KL8 along a random direction; layer profile ρ_k.
+Uses Hugging Face + peft (not TransformerLens); hooks in `experiments/steering_vat/vat.py`, tests in `tests/test_vat.py`.
+
+```bash
+python experiments/steering_vat/prepare_data.py --data-dir data/steering_vat                  # once, needs internet
+python experiments/steering_vat/eval.py --output-dir outputs/steering_vat/e0                  # E0: layer sweep, M0, M0abl
+python experiments/steering_vat/train.py --layer L --s50 S --seed 0 --output-dir outputs/steering_vat/m1_seed0
+python experiments/steering_vat/plot.py outputs/steering_vat/e0 outputs/steering_vat/m1_seed* --output-dir outputs/steering_vat/plots
+```
+
 ## plateau_plane
 
 Three sentences `prefix + " " + word` give three last-token activations at layer L. On a grid over the surface through
