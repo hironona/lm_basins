@@ -1,0 +1,47 @@
+<!DOCTYPE html><html><head><meta charset="utf-8"><title>Research tree</title></head><body style="font-family:Inter,Helvetica,Arial,sans-serif;color:#333;margin:24px"><div style="font-size:13px;line-height:1.7;margin-bottom:16px"><div><span style="display:inline-block;width:22px;height:14px;background:#FFFFFF;border:1.5px solid #888888;border-radius:2px;vertical-align:middle;margin-right:6px"></span>open: not tested yet</div><div><span style="display:inline-block;width:22px;height:14px;background:#DCEBF7;border:1.5px solid #0072B2;border-radius:2px;vertical-align:middle;margin-right:6px"></span>supported by the result</div><div><span style="display:inline-block;width:22px;height:14px;background:#FBE3D6;border:1.5px solid #D55E00;border-radius:2px;vertical-align:middle;margin-right:6px"></span>refuted by the result</div><div><span style="display:inline-block;width:22px;height:14px;background:#EEEEEE;border:1.5px solid #B0B0B0;border-radius:2px;vertical-align:middle;margin-right:6px"></span>inconclusive</div><div><span style="display:inline-block;width:22px;height:14px;background:#FFFFFF;border:1.5px dashed #555555;border-radius:8px;vertical-align:middle;margin-right:6px"></span>result: one-line finding of the experiment</div><div style='margin-top:6px;color:#555'><b>Nxx</b> = entry ID in research_log.md &nbsp;·&nbsp; rectangle = hypothesis / question &nbsp;·&nbsp; arrow = led to the next hypothesis</div></div><pre class="mermaid">
+flowchart TD
+  classDef open fill:#FFFFFF,stroke:#888888,color:#333
+  classDef supported fill:#DCEBF7,stroke:#0072B2,color:#333
+  classDef refuted fill:#FBE3D6,stroke:#D55E00,color:#333
+  classDef inconclusive fill:#EEEEEE,stroke:#B0B0B0,color:#333
+  classDef result fill:#FFFFFF,stroke:#555555,stroke-dasharray:4 3,color:#333
+  N10["<b>N10</b>#nbsp;E0: does en->zh steering of Qwen3-1.7B have a usable threshold, and what does rank-1 ablation predict?"]:::supported
+  N10_r(["l=14,#nbsp;$$s_{50}(v)=0.060$$; M0abl blocks#nbsp;$$v$$,#nbsp;$$c_\perp$$#nbsp;3.2x harder, zh prompts -> English"]):::result
+  N10 --- N10_r
+  N11["<b>N11</b>#nbsp;E1+E2 H_robust: does steering-VAT raise the en->zh steering threshold along v?"]:::supported
+  N11_r(["$$s_{50}(v)$$#nbsp;0.060 -> 0.22-0.24,#nbsp;$$G$$#nbsp;= 1.88-1.99 (3 seeds);#nbsp;$$K(u)$$#nbsp;= 0.98-1.11"]):::result
+  N11 --- N11_r
+  N12["<b>N12</b>#nbsp;(d) vs (b): does M1's robustness extend beyond span(v) more than rank-1 ablation predicts?"]:::refuted
+  N12_r(["$$E(c_\perp)$$#nbsp;= -0.82 / -0.69 / -0.77 (rule: >= 0.5); M1 lies between M0 and M0abl"]):::result
+  N12 --- N12_r
+  N13["<b>N13</b>#nbsp;H_shared beyond rank-1: are natural Chinese prompts answered in Chinese less than under M0abl?"]:::inconclusive
+  N13_r(["zh rate on zh prompts 0.95 -> 0.00 (M1, all seeds) = M0abl; test at ceiling"]):::result
+  N13 --- N13_r
+  N14["<b>N14</b>#nbsp;Does M1 actively cancel a v push in the middle layers (rho_k < rho_k^pass)?"]:::supported
+  N14_r(["$$\rho_{16}$$#nbsp;0.60-0.62 vs passive 0.87-0.90 (M0: 1.04);#nbsp;$$\|\Delta h_{28}\|$$#nbsp;82x -> 7x"]):::result
+  N14 --- N14_r
+  N20["<b>N20</b>#nbsp;Is#nbsp;$$\hat v_{14}$$#nbsp;ineffective at most other layers of M0 (premise of the one-random-layer M1_all design)?"]:::refuted
+  N20_r(["M0 switches to zh along#nbsp;$$\hat v_{14}$$#nbsp;at 25/28 layers;#nbsp;$$s_{50,k}$$#nbsp;0.06–0.32"]):::result
+  N20 --- N20_r
+  N21["<b>N21</b>#nbsp;H_abl: does all-layer ablation of#nbsp;$$\hat v_{14}$$#nbsp;remove Chinese generation and recognition (concept loss)?"]:::supported
+  N21_r(["no G (Q3#nbsp;$$\sigma$$#nbsp;0.11), no R (Q4 zh 0.00); Q2 chrF 60.6 vs M0 65.0"]):::result
+  N21 --- N21_r
+  N22["<b>N22</b>#nbsp;H_supp (M1_all): does all-layer steering-VAT stop Chinese generation but keep recognition?"]:::refuted
+  N22_r(["G kept (Q3#nbsp;$$\sigma$$#nbsp;0.90–0.95), R partial (Q4 zh 0.75–0.81), C kept; 3 seeds"]):::result
+  N22 --- N22_r
+  N23["<b>N23</b>#nbsp;H_supp (M_abl^all($$\beta^*$$)): does partial all-layer ablation matched to M1_all behave like M1_all?"]:::refuted
+  N23_r(["$$\beta^*$$=0.847: no G (Q3#nbsp;$$\sigma$$#nbsp;0.14) and R lost (Q4 zh 0.22), unlike M1_all"]):::result
+  N23 --- N23_r
+  N24["<b>N24</b>#nbsp;Does any approach land in the C-without-R state (understands Chinese content without identifying it as Chinese)?"]:::supported
+  N24_r(["yes:#nbsp;$$M_{abl}^{all}$$#nbsp;and#nbsp;$$M_{abl}^{all}(\beta^*)$$; not M1_all"]):::result
+  N24 --- N24_r
+  N10_r --> N11
+  N11_r --> N12
+  N11_r --> N13
+  N11_r --> N14
+  N10_r --> N20
+  N13_r --> N21
+  N11_r --> N22
+  N22_r --> N23
+  N21_r --> N24
+</pre><script type="module">import m from "https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs";m.initialize({theme:"base",flowchart:{curve:"basis"}});</script></body></html>
