@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Jacobian spectra (spectrum_compute.py + spectrum_plot.py) for the sensitivity maps of run_models.sh, plus random-init
-# controls for GPT-2 and Pythia, then a cross-run summary. Run from the project root after run_models.sh:
+# controls for GPT-2 and Pythia, then the cross-run band-count figures. Run from the project root after run_models.sh:
 #   bash experiments/plateau_plane/run_spectra.sh
 set -u
 OUT=outputs/plateau_plane
@@ -27,5 +27,5 @@ for spec in "${MAPS[@]}"; do
     fi
   done
 done
-uv run python experiments/plateau_plane/spectrum_plot.py "${results[@]}" --summary "$OUT/spectrum_summary.png" \
-  --bands "$OUT/spectrum_bands.png"
+uv run python experiments/plateau_plane/spectrum_plot.py "${results[@]}" --bands "$OUT/spectrum_bands.png" \
+  --layer-bands "$OUT/spectrum_layer_bands.png"

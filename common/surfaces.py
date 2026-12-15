@@ -169,3 +169,16 @@ def build_surface(anchors: torch.Tensor, surface: str):
     if surface == 'spherical':
         return SphericalSurface(anchors)
     raise ValueError(f"Unknown surface: {surface}. Options: {SURFACES}")
+
+
+def surface_grid(anchors: torch.Tensor, surface: str, resolution: int, margin: float):
+    """
+    Square grid on the surface through the anchors [3, d]. Returns the anchors' chart coordinates [3, 2], the grid axes
+    (axis_u, axis_v), the grid's chart coordinates [N, 2] (row-major, see grid_coords) and its points [N, d] (float32).
+    """
+    surf = build_surface(anchors, surface)
+    anchor_coords = surf.to_coords(anchors)
+    axis_u, axis_v = make_plane_grid(anchor_coords.cpu(), resolution, margin)
+    coords = grid_coords(axis_u, axis_v).to(anchors.device)
+    surf.validate_grid(coords)
+    return anchor_coords, axis_u, axis_v, coords, surf.to_ambient(coords).float()

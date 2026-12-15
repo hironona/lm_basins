@@ -26,9 +26,9 @@ from tqdm import tqdm
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 from common.config import get_device, load_config  # noqa: E402
-from common.last_token import anchor_activations  # noqa: E402
+from common.last_token import anchor_activations, logits_from_resid, residuals_from_layer  # noqa: E402
 from common.lm import load_model  # noqa: E402
-from common.surfaces import build_plane_basis, build_surface, grid_coords, make_plane_grid  # noqa: E402
+from common.surfaces import build_plane_basis, surface_grid  # noqa: E402
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from compute import output_path, sentence_tokens  # noqa: E402
@@ -40,12 +40,8 @@ BATCH = 256
 @torch.no_grad()
 def trajectories(model, x, layer, contexts):
     """Last-token activations x [B, d] at `layer` -> residuals [n_layers - layer + 1, B, d] and final logits [B, V]."""
-    out = [x]
-    for k in range(layer, model.cfg.n_layers):
-        seq = torch.cat([contexts[k][None].expand(x.shape[0], -1, -1), x[:, None]], dim=1)
-        x = model.blocks[k](seq)[:, -1]
-        out.append(x)
-    return torch.stack(out), model.unembed(model.ln_final(x[:, None]))[:, 0]
+    out = residuals_from_layer(model, x, layer, contexts)
+    return torch.stack(out), logits_from_resid(model, out[-1])
 
 
 def triangle_size(refs):
@@ -92,12 +88,8 @@ def main():
     tokens = sentence_tokens(model, config['prefix'], config['words'])
     anchors, contexts, anchor_logits = anchor_activations(model, tokens, layer)
 
-    surface = build_surface(anchors, config['surface'])
-    anchor_coords = surface.to_coords(anchors)
-    axis_u, axis_v = make_plane_grid(anchor_coords.cpu(), cfg['resolution'], config['margin'])
-    coords = grid_coords(axis_u, axis_v).to(device)
-    surface.validate_grid(coords)
-    points = surface.to_ambient(coords).float()
+    anchor_coords, axis_u, axis_v, coords, points = surface_grid(anchors, config['surface'], cfg['resolution'],
+                                                                  config['margin'])
     print(f"{config['model']}, start layer {layer}, {config['surface']} surface, {points.shape[0]} points on {device}")
 
     resid, labels = [], []

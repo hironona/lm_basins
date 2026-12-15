@@ -312,6 +312,33 @@ Dropped the ambient PCA dimension (k90 / participation ratio of the point cloud)
 it measures how much the 2D sheet bends, not its intrinsic dimension (see plateau-layers-models). The plane-free
 question is answered by spectrum_*. The numbers logged above came from the removed code.
 
+### 2026-12-04 spectrum-layer-bands — n_0.1 and n_[0.1,1) against layer (plot of existing data)
+Question (user): plot n_0.1 = #{gamma_i >= 0.1} and n_[0.1,1) = #{0.1 <= gamma_i < 1} (the earlier n_tenth / n_band),
+  here at every layer l rather than only at the ln_final output.
+Definition: gamma_i(l) = s_i(J_l) ||x0|| / ||h_l(x0)||, J_l = dh_l/dx0 (exact, from spectrum_compute.py); last tick =
+  ln_final output normalized by ||LN(h_L(x0))||, as before. Layer 0 = identity (n_0.1 = d, n_[0.1,1) = 0).
+Prediction: none written (visualization of data already computed; per-layer reading is post-hoc).
+Ran: `spectrum_plot.py <12 spectrum files> --no-per-file --layer-bands outputs/plateau_plane/spectrum_layer_bands.png`
+  (commit 721325f + uncommitted plot code; no model runs). Figure: outputs/plateau_plane/spectrum_layer_bands.png
+Result (medians, low / high sensitivity, n = 5-6 points per group):
+  - Both counts fall roughly monotonically with depth in every trained run; random init (GPT-2, Pythia) stays flat at
+    ~300-480 after layer 1.
+  - GPT-2 and Pythia: a large drop at the last block and/or ln_final (gpt2 house n_0.1 low 21 -> 13 -> 4 for layers
+    11, 12, LN; pythia house low 140 -> 23 -> 11 for layers 11, 12, LN). Qwen3 and Llama decline smoothly and flatten
+    (Qwen3 even rises slightly from layer 27 to LN).
+  - n_0.1 is higher at high-sensitivity points from the first few layers on in most runs (e.g. gpt2 house layer 6: low
+    110, high 204; llama hate layer 9: 434 / 708). n_[0.1,1) differs little between groups in Qwen3 (both prompts) and
+    GPT-2 hate at every layer.
+  - GPT-2 house: the sentence anchors follow the high-sensitivity curve at layers 2-12 and only match the low points at
+    ln_final (anchors were "like low points" only in the ln_final summary).
+  - Llama house: one high-sensitivity point drops to ~650 already at layer 1 (cf. the layer-1 PR minimum noted earlier).
+Concerns: the denominator ||h_l(x0)|| grows with depth (GPT-2 house median ||h_l||/||x0||: 11 at layer 1, 79 at layer 12,
+  37 after LN; Llama: 2.2 -> 28.5 -> 121), so the decline of the counts across layers mixes residual-norm growth with
+  contraction. Comparing groups within a layer is less affected (same normalization), but the low/high difference is
+  still the gain-confounded quantity of spectrum-bands. A scale-free per-layer view (PR of J_l) is in the per-file
+  *_spectrum.png figures.
+Next: user to interpret; options include a reference scale that does not grow with depth, and the boundary path experiment.
+
 ### 2026-12-09 Plan (proposed, awaiting approval): steering-VAT pilot   (stage: exploration, de-risking)
 Direction from user: use the en->zh steering vector v as the perturbation of a virtual-adversarial objective
 (make the steered output match the unsteered one) and test whether the unsteered basin expands / attracts more strongly.
@@ -759,3 +786,16 @@ judge.py on the existing outputs reproduce report.json, scores.json and the judg
   - Kept (user): the R validity rule "Q4 en accuracy >= M0's - 0.1".
   - Shared code: save_run_info (eval.py, with code_dirs), boot_mean and the CJK regex (steering_basins/labels.py) in
     metrics.py, jsonl helpers from prepare.py, decision thresholds in decide.py (used by report.py for the plot).
+
+### 2026-12-15 Pipeline simplified before commit (plateau_plane)
+Code changes, with the user's decisions on what to drop; logged results are unchanged (old vs new compute.py,
+layers_compute.py and spectrum_compute.py on gpt2 at resolution 8 give identical stored tensors; spectrum_plot.py on the
+existing *_spectrum*.pt files reproduces the n_tenth / n_band medians of spectrum-bands and spectrum-layer-bands):
+  - Dropped (user): arrows_compute.py / arrows_plot.py and the arrows: config block (plateau-arrows-anchors; last in
+    commit 721325f); the finite-r probes in spectrum_compute.py (gains, linear_gains, radii; config n_sv_dirs,
+    n_random_dirs, radii); in spectrum_plot.py k90, n01, n_keep, the --summary figure, the uniform-gain control c in
+    --bands, the per-file h_L gamma panel and the *_finite_r.png figure.
+  - Kept: --bands (ln_final counts per run); --layer-bands now runs in run_spectra.sh (the --no-per-file flag is gone).
+  - Shared code: one last-token block loop (common/last_token.residuals_from_layer, used by forward_from_layer,
+    layers_compute.py and spectrum_compute.py) and one grid builder (common/surfaces.surface_grid); spectrum_compute.py
+    takes one SVD per point instead of svdvals plus a full SVD of the last-residual Jacobian.

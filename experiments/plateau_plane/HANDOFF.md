@@ -38,7 +38,7 @@ qwen house ',' / ' and' / ' the'; qwen hate ',' / ' parties' / '.'.
 
 ## 2. Experiments, methods and findings
 
-### 2.1 Anchor robustness of residual-shift arrows (`arrows_compute.py`, `arrows_plot.py`)
+### 2.1 Anchor robustness of residual-shift arrows (`arrows_compute.py`, `arrows_plot.py`; code removed 2026-12-15, last in commit `721325f`)
 
 Question: does an anchor look like a center of attraction because of the model or because of the arrow definition?
 
@@ -123,7 +123,7 @@ Method.
 - Exact J_l for every layer l and for J_LN = ∂ ln_final(h_L)/∂x₀, by forward mode over d basis tangents (chunk 256).
 - Metrics on singular values s_i: PR = (Σs²)²/Σs⁴ (scale-free), k90; normalized gain γ_i = s_i ‖x₀‖ / ‖f(x₀)‖ (f = LN
   output); n_keep = #{γ ≥ 1}, n_tenth = #{γ ≥ 0.1}, n_band = #{0.1 ≤ γ < 1}.
-- Finite-r check (the user's sphere): gain ‖h_L(x₀ + r u) − h_L(x₀)‖ / r along right singular vectors (10 log-spaced i)
+- Finite-r check (the user's sphere; code removed 2026-12-15, last in commit `721325f`): gain ‖h_L(x₀ + r u) − h_L(x₀)‖ / r along right singular vectors (10 log-spaced i)
   and 8 random directions, r ∈ {0.01, 0.03, 0.1, 0.3, 1} × start anchor-triangle size, both signs.
 - Uniform-gain control for the low/high comparison: c = median over i ∈ [10, d/4] of
   median_high(γ_i) / median_low(γ_i); "high predicted from low × c" = band counts of each low spectrum scaled by c.
@@ -195,16 +195,15 @@ Findings (ln_final output, medians).
 
 | file | does | writes |
 |---|---|---|
-| `config.yaml` | all settings; blocks `arrows:`, `layers:`, `spectrum:`; `--set key=value` overrides | – |
+| `config.yaml` | all settings; blocks `layers:`, `spectrum:`; `--set key=value` overrides | – |
 | `compute.py` / `plot.py` | argmax map, ‖∂p/∂x‖_F, KL to anchors on the surface grid | `<model>/<prompt>__layer<L>_<surface>_res<R>.pt`, `_jacobian.png` etc. |
-| `arrows_compute.py` / `arrows_plot.py` | Δ(h) on the grid; arrow fields for any anchor, scores | `_arrows.pt`, `_arrows_{fields,scores}.png`, `_metrics.json` |
 | `layers_compute.py` / `layers_plot.py` | trajectories, anchor/control plane projections, spreads | `_layers_res50.pt`, `_{stack3d,planes,spread}.png` |
-| `spectrum_compute.py` / `spectrum_plot.py` | exact Jacobian spectra per layer, finite-r gains; `--random-init`; plot `--summary`, `--bands` | `<map>_spectrum{,_randinit}.pt`, `_spectrum{,_finite_r}.png`, `spectrum_{summary,bands}.png` |
+| `spectrum_compute.py` / `spectrum_plot.py` | exact Jacobian spectra per layer; `--random-init`; plot `--bands`, `--layer-bands` | `<map>_spectrum{,_randinit}.pt`, `_spectrum.png`, `spectrum_{bands,layer_bands}.png` |
 | `run_models.sh` | sensitivity maps, 4 models × 2 prompts (bash) | maps + `_jacobian.png` |
-| `run_spectra.sh` | spectra on top of those maps + random init + summary (bash) | as above |
+| `run_spectra.sh` | spectra on top of those maps + random init + band figures (bash) | as above |
 
-Shared code: `common/last_token.py` (`forward_from_layer`, `anchor_activations`, `prob_jvp_sq_norms`,
-`prob_jacobian_norm`), `common/surfaces.py` (surfaces, grids, plane basis). Tests: `uv run pytest` (10 tests, tiny
+Shared code: `common/last_token.py` (`residuals_from_layer`, `forward_from_layer`, `anchor_activations`, `prob_jvp_sq_norms`,
+`prob_jacobian_norm`), `common/surfaces.py` (surfaces, `surface_grid`, plane basis). Tests: `uv run pytest` (10 tests, tiny
 random Qwen3, CPU).
 
 ## 6. Reproducing, and notes for running on Saion
@@ -213,8 +212,7 @@ Commands (from the project root, `uv sync` first):
 
 ```bash
 bash experiments/plateau_plane/run_models.sh     # 8 sensitivity maps (needs the 4 models in the HF cache)
-bash experiments/plateau_plane/run_spectra.sh    # spectra, random-init controls, summary figures
-uv run python experiments/plateau_plane/arrows_compute.py && uv run python experiments/plateau_plane/arrows_plot.py <file>_arrows.pt
+bash experiments/plateau_plane/run_spectra.sh    # spectra, random-init controls, band figures
 uv run python experiments/plateau_plane/layers_compute.py --set model=<m> [prefix="I hate" "words=[politics, political, myself]"]
 uv run python experiments/plateau_plane/layers_plot.py <file>_layers_res50.pt
 ```

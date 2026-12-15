@@ -23,7 +23,7 @@ from common.config import get_device, load_config  # noqa: E402
 from common.last_token import anchor_activations, forward_from_layer, prob_jacobian_norm  # noqa: E402
 from common.lm import encode, load_model  # noqa: E402
 from common.metrics import next_token_kl  # noqa: E402
-from common.surfaces import build_surface, grid_coords, make_plane_grid  # noqa: E402
+from common.surfaces import surface_grid  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 
@@ -62,12 +62,8 @@ def main():
     anchors, contexts, anchor_logits = anchor_activations(model, tokens, layer)
     anchor_log_probs = torch.log_softmax(anchor_logits.double(), dim=-1)
 
-    surface = build_surface(anchors, config['surface'])
-    anchor_coords = surface.to_coords(anchors)
-    axis_u, axis_v = make_plane_grid(anchor_coords.cpu(), config['resolution'], config['margin'])
-    coords = grid_coords(axis_u, axis_v).to(device)
-    surface.validate_grid(coords)
-    points = surface.to_ambient(coords).float()
+    anchor_coords, axis_u, axis_v, _, points = surface_grid(anchors, config['surface'], config['resolution'],
+                                                            config['margin'])
     print(f"{config['model']}, layer {layer}, {config['surface']} surface, {points.shape[0]} points on {device}")
 
     generator = torch.Generator().manual_seed(config['seed'])

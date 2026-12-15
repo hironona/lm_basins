@@ -22,7 +22,7 @@ from matplotlib.ticker import MaxNLocator
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 from common.plotting import CATEGORICAL, GREY, TEXT, save  # noqa: E402
 
-ZONE_COLORS = [CATEGORICAL[0], CATEGORICAL[1], CATEGORICAL[2]]  # same zone colors as arrows_plot.py
+ZONE_COLORS = [CATEGORICAL[0], CATEGORICAL[1], CATEGORICAL[2]]
 CLIP_PCT = (1, 99)  # plane extent: percentiles of the shown points' coordinates
 
 

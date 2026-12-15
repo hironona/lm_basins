@@ -6,12 +6,11 @@ n_layers = output of the last block). By the causal mask the context positions d
 their activations are fixed and the last token can be pushed through block by block.
 """
 
-from typing import Dict, Optional
+from typing import Dict, List, Optional
 
 import torch
 
 from common.lm import ones_mask, resid_pre
-
 
 
 @torch.no_grad()
@@ -40,13 +39,24 @@ def anchor_activations(model, tokens: torch.Tensor, layer: int):
     return anchors, contexts, logits
 
 
-def forward_from_layer(model, x: torch.Tensor, layer: int, contexts: Dict[int, torch.Tensor],
-                       return_resid: bool = False) -> torch.Tensor:
-    """Last-token activations x [B, d] at `layer` -> logits [B, V] (or the final residual [B, d])."""
+def residuals_from_layer(model, x: torch.Tensor, layer: int, contexts: Dict[int, torch.Tensor]) -> List[torch.Tensor]:
+    """Last-token activations x [B, d] at `layer` -> residuals [h_layer = x, h_layer+1, ..., h_n_layers], each [B, d]."""
+    out = [x]
     for k in range(layer, model.cfg.n_layers):
         seq = torch.cat([contexts[k][None].expand(x.shape[0], -1, -1), x[:, None]], dim=1)
         x = model.blocks[k](seq)[:, -1]
-    return x if return_resid else model.unembed(model.ln_final(x[:, None]))[:, 0]
+        out.append(x)
+    return out
+
+
+def logits_from_resid(model, resid: torch.Tensor) -> torch.Tensor:
+    """Final residual [B, d] -> next-token logits [B, V]."""
+    return model.unembed(model.ln_final(resid[:, None]))[:, 0]
+
+
+def forward_from_layer(model, x: torch.Tensor, layer: int, contexts: Dict[int, torch.Tensor]) -> torch.Tensor:
+    """Last-token activations x [B, d] at `layer` -> logits [B, V]."""
+    return logits_from_resid(model, residuals_from_layer(model, x, layer, contexts)[-1])
 
 
 def prob_jvp_sq_norms(model, x: torch.Tensor, layer: int, contexts: Dict[int, torch.Tensor],
