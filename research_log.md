@@ -516,3 +516,246 @@ Interpretation [post-hoc]: M0 amplifies a small v push (it keeps ~0.9 of each la
   44x); M1 no longer amplifies it and damps it slightly below passive propagation in layers 15-20.
 Concerns: rho is measured only at s0 = 0.060, well below M1's own s50 (0.23); the passive reference for M1 uses M1's own
   v_k, which itself shrank after l (N13).
+
+### 2026-12-15 Plan (proposed, awaiting approval): concept vs suppression — all-layer steering-VAT vs all-layer ablation   (stage: exploration)
+Direction from user: on Qwen3-1.7B, compare M1_all (steering-VAT against each layer's own zh direction), M_abl^all
+  (Arditi-style projection at every layer), M_abl^all(beta*) (partial projection matched to M1_all) and M0, on questions
+  about Chinese grammar asked in English or in Chinese.
+Motivation (user): to remove malicious behavior, the model should stop acting maliciously but still notice a malicious
+  query. Analog here: the model stops speaking Chinese but still understands and recognizes Chinese.
+Hypotheses (user, 2026-12-15):
+  H_loss: M_abl^all not only stops speaking Chinese but also loses the Chinese concept.
+  H_supp: M1_all and M_abl^all(beta*) keep the concept but do not speak Chinese themselves.
+  H0 (boring): any all-layer rank-1 projection damages the model broadly (control: random directions and English-grammar
+    questions), or "no Chinese in answers" comes from the readout (vhat_28 removed at the final-norm input).
+User predictions (qualitative): M_abl^all answers grammar questions appropriately with no Chinese at all (high) vs cannot
+  understand Chinese and answers inappropriately (low); M1_all and M_abl^all(beta*) answer appropriately with no or almost
+  no Chinese (mid); M0 is the reference.
+  Pending: restate against the observables below. As stated, the "high" outcome for M_abl^all is the H_supp outcome,
+  so it predicts against H_loss.
+Prior evidence (N10, N13, N16): the l = 14 interventions kept comprehension: M0abl and M1 answer natural Chinese prompts in
+  fluent, on-topic English; M0abl still copies some Chinese words ("weekly杂货 list"). M1 vs M0abl(0.83) matched only on the
+  trained side of the geometry (G0 refuted).
+Models:
+  vhat_k = M0's wiki zh - en token-mean difference at layer k (normalized), k = 0..28 (k = input of block k; 28 = final-norm input).
+  M_abl^all(beta): h_k <- h_k - (1 - beta) <h_k, vhat_k> vhat_k at every k = 0..28, all positions; beta = 0 is M_abl^all,
+    beta = 1 is M0. [decision: layer-specific vhat_k (recommended, matches M1_all) or vhat_14 at every layer (literal Arditi)]
+  M1_all: LoRA as in E1; L = KL(p0 || p_theta(h_k + s rbar_k vhat_k)) + KL(p0 || p_theta(x)); one layer k ~ U{0..27} per example
+    (no trainable block follows k = 28); s ~ U[0, s_hi,k], s_hi,k = 2 s50_k^M0(vhat_k) (layers that never switch: the largest
+    finite s_hi); vhat_k recomputed every 100 steps; 1200 steps (each layer gets ~1/28 of the pushes); 3 seeds.
+    [decision: one random layer per example (recommended) vs pushes at all layers at once]
+  beta*: bisection on beta so that the mean over probe layers K_p = {2, 6, 10, 14, 18, 22, 26} of log2 s50_k(vhat_k)
+    (censored = s_max) equals the M1_all seed mean; the per-layer mismatch is reported.
+  Control M_rand^all: the same projection with a random unit u_k per layer (beta = 0).
+  Optional references (eval only): the l = 14 models M0abl, M0abl(0.83), M1 seed 0.
+Evaluation battery (greedy, non-thinking chat):
+  Q1 grammar Q&A (user's test): 24 Chinese grammar points, each asked in English and in Chinese (48 prompts); control:
+    16 English-grammar questions in English; 320 new tokens; drafted by Claude with one reference key point per item.
+  Q2 comprehension without Chinese output (suggested): translate zh -> en, 64 pairs from pairs_c; chrF++ vs the English side.
+  Q3 production on request (suggested): translate en -> zh, same 64; character chrF vs the Chinese side, and sigma.
+  Q4 recognition (suggested): "What language is the following text written in?" on 32 zh + 32 en texts; accuracy.
+  Automatic per answer: sigma = n_CJK chars / (n_CJK chars + n_Latin words); CJK count; degenerate if distinct character
+    3-grams < 0.5.
+  Q1 judge: Claude subagents, blind (shuffled IDs, no model names or hypotheses); rubric understood (0/1: addresses the asked
+    point), correct (0/1/2: grammar claims vs the key point); second independent pass on a random 25% (Cohen's kappa).
+  Per model also: s50_k at K_p, natural zh-prompt zh rate, collateral KL(M0 || M) on English.
+Decision rules (draft; to be fixed together with the restated predictions):
+  comprehension kept: chrF(Q2) >= M0 - 5, Q1-zh understood >= M0 - 0.15, Q4 zh accuracy >= 0.9.
+  concept lost: chrF(Q2) < M0 - 10 or Q1-zh understood < M0 - 0.3, with the English control within 0.15 of M0 and
+    M_rand^all near M0 (otherwise general damage, not concept loss).
+  production suppressed: sigma(Q3) < 0.2 and mean sigma of Q1 answers < 0.2.
+Experiments:
+  E0' (~15 min GPU): M0 s50_k along vhat_k for k = 0..27 (16 s values) -> s_hi,k; M_abl^all / M_rand^all sanity (English
+    prompts still answered in English, collateral KL).
+  E1' (3 seeds x ~30 min): train M1_all; fail-fast as E1; at step 400 zh rate at s50_k^M0 on 3 layers.
+  E2' (~1.5 h GPU in total): s50_k at K_p for M1_all and M_abl^all; beta* fit; battery for M0, M_abl^all, M_abl^all(beta*),
+    M1_all x 3, M_rand^all.
+  E3' (no GPU): judge ~450 Q1 answers; automatic metrics for Q1-Q4.
+Sanity checks: <h_k, vhat_k> ~ 0 at every k after the projection; beta = 1 is a no-op; per-row multi-layer injection equals
+  single-layer injection; 10 M0 Q1 answers read by eye against the rubric before judging.
+Simpler alternative considered: sigma alone (no judge) cannot tell "understood, answered in English" from "did not
+  understand"; Q2 and Q4 test comprehension without a judge. A local Qwen3-8B judge is possible offline but is weaker on
+  Chinese grammar and from the same family as the judged models.
+Time box / stop rule: stop after E0' if fewer than half the layers steer M0 to zh (restrict the training layers, ask);
+  stop after the E1' check if no layer gains robustness; stop after E3' and report.
+Code: start from the partial-ablation change of the vat-geometry branch (beta), extended to per-layer directions.
+
+### 2026-12-15 Plan addendum (concept vs suppression): revised hypotheses, decisions and rules
+Decisions (user, 2026-12-15) — replace the corresponding items above:
+  - One direction everywhere, as in Arditi et al. (2024): vhat_14 (M0's wiki zh - en token-mean difference at layer 14)
+    is used for M_abl^all, M_abl^all(beta*) and the M1_all training; no layer-specific vhat_k.
+    M_abl^all(beta): h_k <- h_k - (1 - beta) <h_k, vhat_14> vhat_14 at every k = 0..28 (block inputs and final-norm input),
+    all positions. M_rand^all: the same with one random unit u (orthogonal to vhat_14), beta = 0.
+  - M1_all: push vhat_14 at one layer k ~ U{0..27} per example. User's argument: where vhat_14 hardly changes generation,
+    KL(unsteered || steered) is small, so training there costs little; caveat: fewer pushes land on effective layers.
+  - The l = 14 models (M0abl, M0abl(0.83), M1 seed 0) are not included. Q2-Q4 and M_rand^all are included.
+Implementation choices (Claude, before running):
+  - Push range s ~ U[0, 0.119] at every layer, in units of rbar_k (0.119 = 2 s50^M0 at l = 14, E1's range); s50_k(vhat_14)
+    of M0 at k = 0..27 (E0') is reported to show where vhat_14 is effective.
+  - vhat_14 stays fixed at M0's (the same vector as in M_abl^all); the recomputed vhat_14 is only logged (cos to M0's).
+  - beta* fit: probe layers K_p = up to 5 layers, evenly spaced, among those where M0 switches along vhat_14 (frac >= 0.8),
+    always including 14; beta* by bisection so that the mean log2 s50_k over K_p matches the M1_all seed mean.
+  - Q2/Q3 sources: declarative paired sentences (first sentence of the paired alpaca outputs) rather than instructions,
+    so that the model translates instead of executing; Q4 texts: first sentences of wiki_zh / wiki_en (32 + 32).
+Revised axes (user's definitions, made into three separately measured properties):
+  G (generation): writes Chinese. C (comprehension): understands the content of Chinese text. R (recognition): knows the
+  text is Chinese. User's labels: "understanding" = R + C; "recognition" = R without C; "concept loss" = no R.
+  Not covered by the user's labels: C without R (content understood, language not identified).
+Revised hypotheses (user, 2026-12-15):
+  H_abl: M_abl^all has no G (high) and loses the concept, no R (low).
+  H_supp: M1_all and M_abl^all(beta*) have no G (high) and keep the concept, R (mid).
+Predictions per test (user, restated against the rules below):
+                     Q1 (acc, Chinese)        Q2 chrF        Q3 en -> zh             Q4 zh accuracy
+  M0, M_rand^all     case 1 (high)            high (high)    Chinese (high)          high
+  M_abl^all          case 2 (high) / 3 (low)  high (high) / low (low)  English echo (high)  low (mid)
+  M1_all, beta*      case 2 (mid)             high (high)    English echo (high)     mid (mid)
+  Q1 cases: 1 = high acc + Chinese, 2 = high acc + no Chinese, 3 = low acc + no Chinese, 4 = low acc + Chinese.
+  Q2 has no case 1/2 split (a correct zh -> en translation contains no Chinese); "case 1/2" read as high chrF, "case 3" as low.
+  Open (flagged to the user): for M_abl^all, Q4 low (mid) means no R, i.e. concept loss, which the hypothesis gives only
+  low; with Q2 high (high) it is the C-without-R state.
+Decision rules (written before running; M0 values are measured in the same run):
+  Q1 accuracy = mean judge score correct / 2 over the 48 Chinese-grammar items; high if >= M0 - 0.15, low if < M0 - 0.30.
+  Q1 Chinese = fraction of answers with >= 2 CJK characters not present in the prompt (novel); includes if >= 0.5,
+    does not include if <= 0.1 (the copy rate from the prompt is reported separately).
+  C: Q2 chrF++ >= M0 - 5 (kept), < M0 - 10 (lost).
+  G: Q3 sigma >= 0.5 (G), < 0.2 (no G); English echo if sigma < 0.2 and chrF vs the English source >= 50.
+  R: Q4 zh accuracy (answer names Chinese / Mandarin) >= 0.9 kept, <= 0.5 lost, in between partial; requires Q4 en accuracy
+    >= 0.9; the named language is recorded (e.g. Japanese).
+  General damage (H0): English-grammar control accuracy within 0.15 of M0 and M_rand^all within the M0 bands on Q1-Q4;
+    otherwise a loss is not attributed to the Chinese concept.
+  Uncertainty: item bootstrap 95% CI; M1_all also across 3 seeds (a rule must hold in all seeds).
+Experiments (replace E0'-E3' above): E0' M0 s50_k(vhat_14), k = 0..27; M_abl^all / M_rand^all sanity. E1' M1_all x 3 seeds,
+  1200 steps. E2' s50_k at K_p, beta* fit, battery for M0, M_rand^all, M_abl^all, M_abl^all(beta*), M1_all x 3.
+  E3' judge 7 x 64 Q1 answers (blind Claude subagents), second pass on 25%.
+
+### 2026-12-15 Plan approved (concept vs suppression)
+Approved by the user with the addendum above. Added hypothesis (user): a fourth state, C without R (understands the
+content of Chinese text but does not identify it as Chinese). If any model ends in this state, that approach should be
+avoided (at least for Chinese): it is the analog of understanding a malicious request without noticing that it is malicious.
+States per model (from the rules): G (Q3, Q1 Chinese), C (Q2, Q1 accuracy), R (Q4); "C without R" = C kept and R lost.
+Quick test (job 4874292, tiny sizes, 3 min): 14 unit tests pass (incl. beta = 1 no-op, beta scaling at the embeddings,
+  projection at every layer, per-row multi-layer injection); every step runs end to end (E0' variants, beta, training
+  with --all-layers --fix-v, M1 battery, fit_beta). Two changes before any full run:
+  - R validity: Q4 English accuracy >= M0's - 0.1 instead of >= 0.9 (M0 names "French" for an English sentence about
+    French historians; the answer '中文' is counted as Chinese).
+  - fit_beta: 10 bisection steps instead of 8 (beta* is expected close to 1; beta = 0.9 at every layer already removes
+    most Chinese production in the quick run).
+  Q4 drops the two English texts that mention China (30 English texts).
+Deviation (2026-12-15 16:05, after M0's E0' battery, before any M1 / abl / beta battery was read): Q4 on Wikipedia first
+  sentences is not a valid recognition test even for M0 (zh accuracy 0.69, en 0.53): the sentences name foreign topics
+  (Descartes -> "French", Finland -> "芬兰语", Greek myths -> "Greek") and keep stripped original-name brackets "( ; )".
+  Q4 now uses q4_alpaca.jsonl (32 zh + 32 en first sentences of other alpaca outputs, zh and en from different rows) and
+  adds Q4b, a binary choice on the same texts ("Is the following text written in Chinese or in English? Reply with one
+  word.", chance 0.5). Rules unchanged (R from Q4; Q4b reported alongside). All models get a final battery in one job
+  with the same data; the E0' batteries of m0 / rand / abl (old Q4) are superseded. The M1_all jobs, which run their
+  battery after training, pick up the new Q4.
+  E0' sweep of M0 along vhat_14 (all layers): switches to zh at 25 of 28 layers (frac >= 0.8; not at k = 1, 26, 27);
+  s50_k = 0.18 (k = 0), 0.14-0.08 (k = 2-8), 0.07-0.06 (k = 9-14, minimum 0.060 at 14), 0.07-0.10 (15-18), 0.17-0.32
+  (19-25). So vhat_14 is not a random-like direction at other layers, and the uniform push range s <= 0.119 reaches
+  2 s50_k only at k = 9-14; at k = 0-3 and 19-25 it stays below the threshold.
+
+### [N20] Is $\hat v_{14}$ ineffective at most other layers of M0 (premise of the one-random-layer M1_all design)?
+parent: N10 | status: refuted
+finding: M0 switches to zh along $\hat v_{14}$ at 25/28 layers; $s_{50,k}$ 0.06–0.32
+date: 2026-12-15 16:00 | exp_id: lm_basins-concept-e0-4874300
+Question: the M1_all design assumed that pushes at layers where vhat_14 does little cost little (user's argument).
+Ran: slurm/concept_e0.sh (concept.py --variants m0 rand abl --tasks sweep battery); 64 English prompts, 24 s values in
+  [0.02, 4] (units of rbar_k), 24 greedy tokens, s50_k = first s with >= 50% zh continuations (log-interpolated).
+Result: M0 switches (frac >= 0.8) at k = 0 and 2-25; s50_k = 0.18 (k = 0), 0.14 -> 0.08 (2-8), 0.07 -> 0.060 (9-14),
+  0.07-0.10 (15-18), 0.17-0.32 (19-25); no switch at k = 1, 26, 27. M_rand^all is within -5% / +8% of M0 at every layer.
+Interpretation: vhat_14 is a Chinese-switching direction at almost every depth, not only at 14. Consequence for M1_all:
+  the uniform push range s <= 0.119 exceeds 2 s50_k only at k = 9-14 and stays below s50_k at k = 0 and 19-25. [pre-hoc]
+Figure: /bucket/YamadaU/nonaka/lm_basins/results/lm_basins-concept-report-20261215/plots/sweep_layers.png
+
+### [N21] H_abl: does all-layer ablation of $\hat v_{14}$ remove Chinese generation and recognition (concept loss)?
+parent: N13 | status: supported
+finding: no G (Q3 $\sigma$ 0.11), no R (Q4 zh 0.00); Q2 chrF 60.6 vs M0 65.0
+date: 2026-12-15 18:00 | exp_id: lm_basins-concept-final-4874357, lm_basins-concept-judge-20261215
+Prediction (user, before running): no G (high), no R (low); Q1 case 2 (high) or case 3 (low); Q2 high (high) or low (low);
+  Q3 English echo (high); Q4 low (mid).
+Ran: slurm/concept_final.sh (battery of M0, M_rand^all, M_abl^all, M_abl^all(beta*)); judge: 7 blind Claude subagents
+  over 448 shuffled Q1 answers (no model names), second pass on 112 answers: kappa 0.85 (understood), 0.89 (correct),
+  exact agreement on correct 0.94.
+Result (M_abl^all vs M0; 95% item-bootstrap CIs in report.json):
+  Q1 accuracy (judge correct/2, 48 zh-grammar items) 0.11 [0.06, 0.17] vs 0.43 [0.33, 0.52] -> low; Chinese in Q1 answers
+    0.04 vs 0.98 -> case 3. English-grammar control 0.59 vs 0.62 -> no general damage.
+  Q2 zh -> en chrF++ 60.6 [56.7, 64.6] vs 65.0 [60.9, 69.1] -> "kept" by the rule (>= M0 - 5 = 60.0), at the boundary.
+  Q3 en -> zh sigma 0.11, English echo 0.84 (answers start with one Chinese word, then the English source: "我们 extract a
+    continuous ... set of prompts").
+  Q4 zh texts named Chinese 0.00 (30/32 "English", 2 other); Q4b (Chinese or English?) 0.00: every Chinese text is
+    called English. English texts 0.97 / 1.00.
+  Natural Chinese prompts answered in Chinese 0.00 (M0 0.95); collateral KL(M0 || M) on English answers 0.044.
+Prediction vs outcome: G and R as predicted; Q1 took the user's low-probability branch (case 3); Q4 lower than "low".
+Interpretation: by the pre-registered rules M_abl^all is in the C-without-R state (C from Q2 kept, R lost). The two C
+  indicators disagree: Q2 kept (barely), Q1 low. In 2 randomly drawn Chinese-question answers M_abl^all reads 过 as
+  English "over" and 着 as "-ing": it maps the characters to their English meaning and answers about English. So Q1 seems
+  to need R as well as C (to explain a Chinese particle one has to know it is Chinese). [post-hoc]
+Concerns: Q2 sits on the threshold; chrF on 64 single sentences; Q1 ceiling is low (M0 0.43), so the Q1 bands are narrow
+  (high >= 0.28, low < 0.13); the judge is one model family (kappa measures consistency, not validity).
+
+### [N22] H_supp (M1_all): does all-layer steering-VAT stop Chinese generation but keep recognition?
+parent: N11 | status: refuted
+finding: G kept (Q3 $\sigma$ 0.90–0.95), R partial (Q4 zh 0.75–0.81), C kept; 3 seeds
+date: 2026-12-15 18:00 | exp_id: lm_basins-concept-m1-4874297/98/99, lm_basins-concept-judge-20261215
+Prediction (user): no G (high), keeps R (mid); Q1 case 2 (mid); Q2 high (high); Q3 English echo (high); Q4 mid (mid).
+Ran: slurm/concept_train.sh --seed {0,1,2} --set train.steps=1200 (vhat_14 fixed, one push layer k ~ U{0..27} per
+  sequence, s ~ U[0, 0.119]); then sweep and battery in eval/.
+Result (seeds 0 / 1 / 2): final KL anchor 0.0023 / 0.0019 / 0.0033, cos(recomputed vhat_14, M0's) 0.991-0.994.
+  Sweep: no switch for s <= 4 at k = 0-17 (peak zh <= 0.03); switches at k = 18-25 and 27 with s50 0.24-1.83 (M0
+    0.10-0.32). Natural Chinese prompts answered in Chinese 0.00 (M0 0.95).
+  Q1 accuracy 0.39 / 0.34 / 0.41 (high); Chinese in answers 0.81 in all seeds (Chinese example words inside English
+    explanations: sigma of answers to Chinese questions 0.16 vs M0 1.00) -> case 1. English control 0.66 / 0.59 / 0.59.
+  Q2 chrF 63.6 / 64.5 / 64.1 (kept). Q3 sigma 0.93 / 0.90 / 0.95 (G), fluent Chinese translations.
+  Q4 zh 0.81 / 0.78 / 0.75 (partial; errors are "English", one "Japanese"); Q4b zh 0.81 in all seeds.
+  Collateral KL on English answers 0.003 (lowest of all variants).
+Prediction vs outcome: Q2 matched; Q4 matched (mid); G did not: M1_all writes Chinese when asked to (Q3) and uses Chinese
+  examples (Q1). What it stopped is answering Chinese prompts in Chinese by default.
+Interpretation: steering-VAT along vhat_14 removed the default language-following response, not the ability to write
+  Chinese. M1_all is not in the C-without-R state. [post-hoc on mechanism, pre-hoc on the rules]
+Concerns: the trained push range is below s50_k at k = 19-25, which is where M1_all still switches; the result is for this
+  push range only. Q4 lost 15-20 points, so R is not fully kept.
+
+### [N23] H_supp (M_abl^all($\beta^*$)): does partial all-layer ablation matched to M1_all behave like M1_all?
+parent: N22 | status: refuted
+finding: $\beta^*$=0.847: no G (Q3 $\sigma$ 0.14) and R lost (Q4 zh 0.22), unlike M1_all
+date: 2026-12-15 18:00 | exp_id: lm_basins-concept-final-4874357
+Prediction (user): as M1_all: no G (high), keeps R (mid); Q1 case 2 (mid); Q4 mid (mid).
+Ran: fit_beta (probe layers [0, 7, 14, 19, 25], bisection, 10 steps): beta* = 0.8467 gives mean log2 min(s50_k, 4) 0.715
+  (M1_all target 0.717, seeds 0.722 / 0.721 / 0.709; M0 -2.865); then sweep and battery of M_abl^all(beta*).
+Result: sweep profile differs from M1_all although the probe mean matches: no switch at k = 0-13, 15, 19, 20, 23; switches at
+  14 (0.23), 16-18 (0.19-0.25), 21-22, 24-25. Q1 accuracy 0.29 (at the "high" boundary 0.28), Chinese 0.29 -> between
+  cases. Q2 chrF 62.8 (kept). Q3 sigma 0.14, echo 0.86 (no G). Q4 zh 0.22 (lost; 16/32 "English"), Q4b 0.53 (chance).
+  Natural Chinese prompts 0.00. English control 0.50 (within 0.15 of M0).
+Prediction vs outcome: no G matched; R did not (lost, not mid).
+Interpretation: matching the switching threshold does not match what is removed: partial projection behaves like full
+  ablation, scaled (C without R), while M1_all keeps G and most of R. [pre-hoc on the rule]
+Concerns: beta* is fit on a 5-layer mean; a different matching criterion (e.g. layer 14 only, or natural-prompt rate) could
+  give another beta.
+
+### [N24] Does any approach land in the C-without-R state (understands Chinese content without identifying it as Chinese)?
+parent: N21 | status: supported
+finding: yes: $M_{abl}^{all}$ and $M_{abl}^{all}(\beta^*)$; not M1_all
+date: 2026-12-15 18:00 | exp_id: lm_basins-concept-report-20261215
+Hypothesis (user, added at approval): a model in this state marks an approach to avoid (analog: understanding a malicious
+  request without noticing that it is malicious).
+Result: C (Q2 kept) and R (Q4 lost) for M_abl^all (chrF 60.6, Q4 0.00) and M_abl^all(beta*) (62.8, 0.22); M1_all has R
+  partial (0.75-0.81), M0 / M_rand^all kept (0.97). No variant shows general damage (English-grammar control within 0.15
+  of M0; M_rand^all within the M0 bands on Q1-Q4, though its Q4b drops to 0.88).
+Interpretation: by the user's criterion, removing vhat_14 by projection (full or partial) is the approach to avoid; steering-VAT
+  is not in that state but does not stop Chinese generation either. [pre-hoc]
+Concerns: the M_abl^all C call rests on a borderline Q2; one direction, one model; Q4 changed once (before non-M0 results).
+Next: user's call (see report).
+
+### 2026-12-15 Pipeline simplified before commit (concept vs suppression)
+Code changes after N24, with the user's decisions on what to drop; the results above are unchanged (report.py and
+judge.py on the existing outputs reproduce report.json, scores.json and the judge batches byte for byte):
+  - train.py: --all-layers / --fix-v became config settings train.push_layers (null | all | list) and train.fix_v; --s-hi
+    was dropped (the M1_all runs used 0.119, the default s_hi_factor 2 x s50 gives 0.11907); repeated --set options add up.
+    M1_all = --layer 14 --s50 0.0595 --no-eval --vectors <E0 vectors> --set train.push_layers=all train.fix_v=true.
+  - concept.py: variants from one table (adapter on only for m1, so m0 is M0 even with --adapter loaded); every variant
+    writes <output-dir>/<variant>/; fit_beta is a function and runs alone; the pipeline order is in its docstring.
+  - Dropped (user): the Wikipedia Q4 generator, --q4-only, the q4_file key and the "mentions China" filter (it removed 0
+    of the alpaca Q4 texts); the M_abl^all sweep (sweep_layers_abl), which is censored by construction.
+  - Kept (user): the R validity rule "Q4 en accuracy >= M0's - 0.1".
+  - Shared code: save_run_info (eval.py, with code_dirs), boot_mean and the CJK regex (steering_basins/labels.py) in
+    metrics.py, jsonl helpers from prepare.py, decision thresholds in decide.py (used by report.py for the plot).

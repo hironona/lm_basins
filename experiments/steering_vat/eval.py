@@ -201,7 +201,9 @@ def summarize(res_dict):
     return summ
 
 
-def save_run_info(output_dir, cfg, argv):
+def save_run_info(output_dir, cfg, argv, code_dirs=None):
+    """numeric/config.json (config, git commit, argv) and a copy of the code that ran: code_dirs {subfolder: source}
+    (default: this folder into numeric/code/)."""
     num = os.path.join(output_dir, 'numeric')
     os.makedirs(num, exist_ok=True)
     try:
@@ -211,11 +213,12 @@ def save_run_info(output_dir, cfg, argv):
         commit, dirty = None, None
     with open(os.path.join(num, 'config.json'), 'w') as f:
         json.dump({'config': cfg, 'commit': commit, 'dirty': dirty, 'argv': argv}, f, indent=1)
-    code = os.path.join(num, 'code')                      # the exact code that ran (the worktree may be uncommitted)
-    os.makedirs(code, exist_ok=True)
-    for name in os.listdir(HERE):
-        if name.endswith(('.py', '.yaml')):
-            shutil.copy(os.path.join(HERE, name), code)
+    for sub, src in (code_dirs or {'': HERE}).items():   # the exact code that ran (the worktree may be uncommitted)
+        code = os.path.join(num, 'code', sub)
+        os.makedirs(code, exist_ok=True)
+        for name in os.listdir(src):
+            if name.endswith(('.py', '.yaml')):
+                shutil.copy(os.path.join(src, name), code)
 
 
 def to_json(x):

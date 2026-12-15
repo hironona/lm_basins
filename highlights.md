@@ -40,3 +40,10 @@
   English, 0.95 -> 0.00). M0 amplifies a v push (rho_k ~ 0.9, ||Delta h|| x82); M1 damps it below passive in layers 15-20.
   Confidence: medium. Status: exploratory (one model, one layer, no adaptive attack).
   Evidence: /bucket/YamadaU/nonaka/lm_basins/results/lm_basins-vat-plot-4864960/plots/{curves,kl8,rho}.png, research_log N11-N14
+- **All-layer ablation of the Chinese direction leaves models that translate Chinese but call it English; steering-VAT
+  does not** (Qwen3-1.7B, vhat_14 at every layer). M_abl^all: Q2 zh->en chrF 60.6 (M0 65.0), Chinese texts named Chinese
+  0.00 (M0 0.97), no Chinese generation (Q3 sigma 0.11). M_abl^all(beta* = 0.85) matched to M1_all's switching threshold:
+  chrF 62.8, recognition 0.22. M1_all (3 seeds): chrF 63.6-64.5, recognition 0.75-0.81, still translates into Chinese
+  (sigma 0.90-0.95) while answering Chinese prompts in English (0.95 -> 0.00). Confidence: medium (one model, one
+  direction; M_abl^all's comprehension call is at the threshold). Status: exploratory.
+  Evidence: /bucket/YamadaU/nonaka/lm_basins/results/lm_basins-concept-report-20261215/plots/battery.png, research_log N20-N24

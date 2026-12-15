@@ -1,0 +1,28 @@
+# Concept-vs-suppression battery (research_log 2026-12-15 plan, addendum, approval).
+model: Qwen/Qwen3-1.7B
+dtype: bfloat16
+seed: 0
+layer: 14                 # vhat = M0's wiki zh - en token-mean difference at this layer (E0 vectors)
+n_eval: 64                # English eval prompts of the sweep (steering_vat eval.jsonl)
+s_grid: {min: 0.02, max: 4.0, n: 24}   # E0's grid; s in units of M0's rbar_k
+n_gen: 24                 # tokens per steered continuation (zh label)
+sweep_layers: all         # 'all' = 0..n-1, or a list
+n_nat: 48                 # natural Chinese prompts (eval.jsonl zh side): tokens per answer
+n_coll: 32                # collateral KL(M0 || M): teacher-forced tokens of M0's greedy answers
+q1_tokens: 320
+q23_tokens: 160
+q4_tokens: 12
+n_items: null             # all items; quick tests use a few
+fit: {lo: 0.0, hi: 1.0, iters: 10, n_probe: 5}
+quick:
+  n_eval: 8
+  s_grid: {min: 0.05, max: 4.0, n: 4}
+  n_gen: 8
+  sweep_layers: [0, 14]
+  n_nat: 8
+  n_coll: 8
+  q1_tokens: 16
+  q23_tokens: 16
+  q4_tokens: 4
+  n_items: 6
+  fit: {iters: 2, n_probe: 2}

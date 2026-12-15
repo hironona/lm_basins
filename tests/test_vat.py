@@ -128,3 +128,41 @@ def test_kl_rows():
     assert torch.allclose(kl_rows(lp, lp), torch.zeros(3), atol=1e-6)
     lq = torch.log_softmax(torch.randn(3, 4, VOCAB), -1)
     assert (kl_rows(lp, lq) > 0).all()
+
+
+def test_partial_ablation_from_layer_zero(hooked):
+    """beta = 1 is a no-op; beta scales the component at the embeddings; beta = 0 removes it at every layer 0..n."""
+    _, hf, res = hooked
+    x = ids()
+    d = torch.randn(D_MODEL, generator=torch.Generator().manual_seed(3))
+    d = d / d.norm()
+    with torch.no_grad():
+        plain = hf(x).logits
+        with res.ablated(d, 0, 1.0):
+            assert torch.allclose(hf(x).logits, plain, atol=1e-6)
+        emb = hf.get_input_embeddings()(x)
+        with res.ablated(d, 0, 0.5), res.set(capture=[0]) as st:
+            hf(x)
+        assert torch.allclose(st[0] @ d, 0.5 * (emb @ d), atol=1e-5)
+        with res.ablated(d, 0, 0.0), res.set(capture=range(res.n_layers + 1)) as st:
+            hf(x)
+        for k in range(res.n_layers + 1):
+            assert (st[k] @ d).abs().max() < 1e-4, k
+
+
+def test_per_row_multi_layer_inject_equals_single_layer(hooked):
+    """train.py --all-layers: rows pushed at different layers in one pass == each row pushed alone at its layer."""
+    _, hf, res = hooked
+    x = ids(b=2)
+    m = steer_mask(torch.ones_like(x))
+    off = torch.randn(2, D_MODEL, generator=torch.Generator().manual_seed(4))
+    with torch.no_grad():
+        mixed_inject = {0: off * torch.tensor([1.0, 0.0])[:, None], LAYER: off * torch.tensor([0.0, 1.0])[:, None]}
+        with res.set(inject=mixed_inject, mask=m):
+            mixed = hf(x).logits
+        with res.set(inject={0: off}, mask=m):
+            row0 = hf(x).logits[0]
+        with res.set(inject={LAYER: off}, mask=m):
+            row1 = hf(x).logits[1]
+    assert torch.allclose(mixed[0], row0, atol=1e-5)
+    assert torch.allclose(mixed[1], row1, atol=1e-5)

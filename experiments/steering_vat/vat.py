@@ -6,7 +6,8 @@ hidden_states[k], TransformerLens blocks.k.hook_resid_pre); k = n_layers is the 
 norm. `Residual` puts one forward pre-hook on every decoder layer and on the final norm, and through it:
     inject  : add an offset at layer k (per row), at the positions of `mask` in full passes and at every new token
               during cached generation (the first real token, an attention sink, is never steered);
-    ablate  : project a unit direction out of the residual at every layer >= from_layer (the rank-1 baseline M0abl);
+    ablate  : project a unit direction out of the residual at every layer >= from_layer (the rank-1 baseline M0abl),
+              or with beta > 0 keep a fraction beta of that component (partial ablation M0abl(beta));
     capture : keep the residual at chosen layers.
 """
 
@@ -93,7 +94,7 @@ class Residual:
         self.n_layers = len(c.layers)
         self.inject: Dict[int, torch.Tensor] = {}
         self.mask: Optional[torch.Tensor] = None
-        self.ablate = None          # (unit direction [D], from_layer)
+        self.ablate = None          # (unit direction [D], from_layer, beta)
         self.capture = None         # set of layers or None
         self.store: Dict[int, torch.Tensor] = {}
         self.handles = [m.register_forward_pre_hook(self._hook(k), with_kwargs=True)
@@ -120,7 +121,7 @@ class Residual:
         if self.ablate is not None and k >= self.ablate[1]:
             u = self.ablate[0].to(h.device, torch.float32)
             hf = h.float()
-            h = (hf - (hf @ u)[..., None] * u).to(h.dtype)
+            h = (hf - (1.0 - self.ablate[2]) * (hf @ u)[..., None] * u).to(h.dtype)
         if self.capture is not None and k in self.capture:
             self.store[k] = h if h.requires_grad else h.detach()
         return h
@@ -137,10 +138,15 @@ class Residual:
             self.inject, self.mask, self.capture = old
 
     @contextmanager
-    def ablated(self, direction: Optional[torch.Tensor], from_layer: int):
-        """Project `direction` (normalized here) out of every layer >= from_layer; None = no-op."""
+    def ablated(self, direction: Optional[torch.Tensor], from_layer: int, beta: float = 0.0):
+        """
+        h <- h - (1 - beta) <h, d> d at every layer >= from_layer (d = direction normalized here): beta = 0 projects d
+        out (M0abl), beta = 1 changes nothing; None = no-op.
+        """
         old = self.ablate
-        self.ablate = None if direction is None else (direction / direction.norm(), from_layer)
+        if direction is not None:   # on the model's device once, not at every hook call
+            direction = direction.to(next(self.modules[-1].parameters()).device, torch.float32)
+        self.ablate = None if direction is None else (direction / direction.norm(), from_layer, float(beta))
         try:
             yield
         finally:

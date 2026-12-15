@@ -9,6 +9,8 @@ batch (detached, tokens but the first); s ~ U[0, s_hi(t)] per sequence, s_hi ris
 s_hi_factor * s50_M0(v) over warmup_s steps; vhat = unit wiki zh - en mean difference at l, recomputed from the
 current model every recompute_v_every steps (logged as cos(vhat_t, vhat_0)).
 After training, eval.full_table runs for M1 (directions fixed from M0; v_own = M1's own v at l).
+train.push_layers / train.fix_v (concept_probe M1_all, 2026-12-15): see config.yaml; --vectors loads M0's vectors
+(E0's vectors_m0.pt) instead of recomputing them; --no-eval skips E2.
 
     python experiments/steering_vat/train.py --layer 14 --s50 0.4 --seed 0 \
         --data-dir data/steering_vat --output-dir outputs/steering_vat/m1_seed0
@@ -75,8 +77,11 @@ def main():
     parser.add_argument('--layer', type=int, required=True)
     parser.add_argument('--s50', type=float, required=True, help='s50_M0(v) at --layer, from the E0 summary')
     parser.add_argument('--seed', type=int, default=0)
+    parser.add_argument('--no-eval', action='store_true', help='skip the l-specific E2 table (concept_probe evaluates)')
+    parser.add_argument('--vectors', default=None, help="M0 vectors file (E0's vectors_m0.pt) instead of recomputing")
     parser.add_argument('--quick', action='store_true')
-    parser.add_argument('--set', nargs='*', default=[], metavar='KEY=VALUE')
+    parser.add_argument('--set', nargs='*', default=[], action='extend', metavar='KEY=VALUE',
+                        help='config overrides; repeated --set options add up')
     args = parser.parse_args()
     base = load_config(args.config)
     cfg = load_config(args.config, args.set, extra=base['quick'] if args.quick else None)
@@ -95,7 +100,8 @@ def main():
     layer, layer_p = args.layer, args.layer - cfg['layer_offset']
 
     # M0 vectors and on-policy targets (before the adapter exists)
-    vec0 = {k: v.cpu() for k, v in model_vectors(model, tok, res, data).items()}
+    vec0 = (torch.load(args.vectors, weights_only=False) if args.vectors else
+            {k: v.cpu() for k, v in model_vectors(model, tok, res, data).items()})
     v0 = unit(vec0['v'][layer]).to(device)
     prompts = [chat(tok, r['text']) for r in read_jsonl(os.path.join(args.data_dir, 'train_en.jsonl'), tc['n_train'])]
     t0 = time.time()
@@ -118,6 +124,9 @@ def main():
 
     order, pos = np.random.permutation(len(seqs)), 0
     vhat, log, s_max = v0, [], tc['s_hi_factor'] * args.s50
+    pl = tc['push_layers']
+    push_layers = [layer] if pl is None else list(range(res.n_layers)) if pl == 'all' else list(pl)
+    print(f"[train] push layers {push_layers}, s_hi {s_max:.4f}, fix_v {tc['fix_v']}")
     for step in range(steps):
         s_hi = s_max * min(1.0, (step + 1) / tc['warmup_s'])
         rec = {'step': step, 's_hi': s_hi, 'kl_steer': 0.0, 'kl_anchor': 0.0, 'rbar': 0.0}
@@ -131,17 +140,21 @@ def main():
             with torch.no_grad(), model.disable_adapter():
                 lp0 = response_logprobs(model, ids, attn, rows, cols)
             p0 = lp0.exp()
-            # anchor pass (also gives rbar_l of this batch)
-            with res.set(capture=[layer]) as st:
+            # anchor pass (also gives rbar_k of this batch at the push layers)
+            with res.set(capture=set(push_layers) | {layer}) as st:
                 lp = response_logprobs(model, ids, attn, rows, cols)
-                rbar = ((st[layer].detach().float().norm(dim=-1) * smask).sum() / smask.sum()).item()
+                rbars = {k: ((h.detach().float().norm(dim=-1) * smask).sum() / smask.sum()).item()
+                         for k, h in st.items()}
+            rbar = rbars[layer]
             kl_anchor = (p0 * (lp0 - lp)).sum(-1).mean()
             (tc['lam'] * kl_anchor / tc['grad_accum']).backward()
-            del lp
-            # steered pass
+            del lp, st
+            # steered pass: one push layer per sequence (always `layer` unless --all-layers)
             s = torch.rand(len(batch), device=device) * s_hi
-            off = s[:, None] * rbar * vhat[None]
-            with res.set(inject={layer: off}, mask=smask):
+            ks = torch.tensor(push_layers)[torch.randint(len(push_layers), (len(batch),))]
+            inject = {int(k): ((ks == k).to(device, torch.float32) * s)[:, None] * rbars[int(k)] * vhat[None]
+                      for k in ks.unique()}
+            with res.set(inject=inject, mask=smask):
                 lp = response_logprobs(model, ids, attn, rows, cols)
             kl_steer = (p0 * (lp0 - lp)).sum(-1).mean()
             (kl_steer / tc['grad_accum']).backward()
@@ -158,8 +171,10 @@ def main():
         if (step + 1) % tc['recompute_v_every'] == 0:
             vt = (layer_stats(model, tok, res, data['wiki_zh'], 'tokens')
                   - layer_stats(model, tok, res, data['wiki_en'], 'tokens'))[layer]
-            vhat = unit(vt).to(device)
-            rec['cos_v'] = float(vhat @ v0)
+            vt = unit(vt).to(device)
+            rec['cos_v'] = float(vt @ v0)
+            if not tc['fix_v']:
+                vhat = vt
         if step + 1 == tc['check_step']:
             pr = [chat(tok, t) for t in data['eval_en'][:16]]
             seq = greedy(model, tok, res, pr, cfg['n_gen'], layer, (args.s50 * rec['rbar'] * v0)[None].expand(len(pr), -1))
@@ -175,23 +190,23 @@ def main():
 
     json.dump(log, open(os.path.join(num, 'train_log.json'), 'w'))
     model.save_pretrained(os.path.join(num, 'adapter'))
-
-    # E2: evaluation of M1
-    print('[eval] M1')
-    vec1 = {k: v.cpu() for k, v in model_vectors(model, tok, res, data).items()}
-    torch.save(vec1, os.path.join(num, 'vectors_m1.pt'))
-    torch.save(vec0, os.path.join(num, 'vectors_m0.pt'))
-    dirs = directions(vec0, layer, layer_p, cfg['seed'])
-    dirs['v_own'] = (layer, unit(vec1['v'][layer]))
-    r_m1 = full_table(model, tok, res, cfg, data, dirs, vec1['rbar'], args.s50, variant_ctx=no_ctx,
-                      ref_ctx=model.disable_adapter, vec_own=vec1, vec0=vec0)
-    r_m1['seed'] = args.seed
-    torch.save(r_m1, os.path.join(num, f'eval_m1_seed{args.seed}.pt'))
-    summ = {'layer': layer, 'seed': args.seed, 's0': args.s50, 'm1': summarize(r_m1),
-            'cos_v_m1_m0': float(unit(vec1['v'][layer]) @ unit(vec0['v'][layer])),
-            'rbar_ratio': float(vec1['rbar'][layer] / vec0['rbar'][layer]),
+    summ = {'layer': layer, 'seed': args.seed, 's0': args.s50, 's_hi': s_max,
             'final_kl_steer': float(np.mean([r['kl_steer'] for r in log[-20:]])),
             'final_kl_anchor': float(np.mean([r['kl_anchor'] for r in log[-20:]]))}
+
+    if not args.no_eval:  # E2: evaluation of M1
+        print('[eval] M1')
+        vec1 = {k: v.cpu() for k, v in model_vectors(model, tok, res, data).items()}
+        torch.save(vec1, os.path.join(num, 'vectors_m1.pt'))
+        torch.save(vec0, os.path.join(num, 'vectors_m0.pt'))
+        dirs = directions(vec0, layer, layer_p, cfg['seed'])
+        dirs['v_own'] = (layer, unit(vec1['v'][layer]))
+        r_m1 = full_table(model, tok, res, cfg, data, dirs, vec1['rbar'], args.s50, variant_ctx=no_ctx,
+                          ref_ctx=model.disable_adapter, vec_own=vec1, vec0=vec0)
+        r_m1['seed'] = args.seed
+        torch.save(r_m1, os.path.join(num, f'eval_m1_seed{args.seed}.pt'))
+        summ.update({'m1': summarize(r_m1), 'cos_v_m1_m0': float(unit(vec1['v'][layer]) @ unit(vec0['v'][layer])),
+                     'rbar_ratio': float(vec1['rbar'][layer] / vec0['rbar'][layer])})
     with open(os.path.join(num, 'summary.json'), 'w') as f:
         json.dump(to_json(summ), f, indent=1)
     print(json.dumps(to_json(summ), indent=1))

@@ -25,6 +25,9 @@ train:
   warmup_lr: 30
   warmup_s: 100            # upper bound of s rises linearly to s_hi_factor * s50_M0(v) over these steps
   s_hi_factor: 2.0
+  push_layers: null        # null: push at --layer only; 'all' or a list: one push layer per sequence, drawn from these
+                           # (the vhat of --layer, s in units of that layer's batch rbar_k; concept_probe M1_all = all)
+  fix_v: false             # true: keep M0's vhat (the recomputed one is only logged as cos_v)
   lam: 1.0                 # weight of the anchor KL(p0 || p_theta(x))
   lora: {r: 16, alpha: 32, targets: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]}
   grad_clip: 1.0
