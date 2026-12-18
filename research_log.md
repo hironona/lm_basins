@@ -799,3 +799,66 @@ existing *_spectrum*.pt files reproduces the n_tenth / n_band medians of spectru
   - Shared code: one last-token block loop (common/last_token.residuals_from_layer, used by forward_from_layer,
     layers_compute.py and spectrum_compute.py) and one grid builder (common/surfaces.surface_grid); spectrum_compute.py
     takes one SVD per point instead of svdvals plus a full SVD of the last-residual Jacobian.
+
+### 2026-12-18 Plan (proposed, awaiting approval): to which directions is an LM robust?   (stage: exploration)
+Direction from user: handwritten note "To which directions (should) an LM be robust to?" (Dec 2026). Pipeline:
+  experiments/robust_directions/ (README section "robust_directions").
+Hypotheses from the note:
+  Obs 1: the model should be robust to r that is independent of y given the context ("meaningless", e.g. random noise).
+  Obs 2: it should not be robust to r that raises f(y|x + r) for the correct next token y.
+  Obs 3: conversely, it should be robust to r that lowers f(y|x + r).
+  Shape: along such an r, is <LN(g(x + r)), e_y> a step (case 1) or linear (case 2), and where is the step vs E||Att||?
+  H0 (boring): the robust radius only reflects how much variance real activations have along r (covariance), or the
+    quadratic start of KL and the softmax, not anything learned about meaning.
+
+Changes to the approach (Claude), and what each one is for:
+  C1. Meaning is a property of the pair (r, y), not of one r. If y ~ f(.|x), then for any r chosen without looking at y
+      E_y[-log f(y|x + r) + log f(y|x)] = KL(f(.|x) || f(.|x + r)) >= 0 and E_y[grad_x log f(y|x)] = 0.
+      So the r that is "up" for one y is "down" for others, and Obs 2 and 3 ask for opposite things of the same r. The
+      average cost of r is exactly D = KL, which answers "should I use D after all?": yes for robustness; keep the
+      signed change of log f(y|.) next to it, since |Delta_y| drops the sign that Obs 2 and 3 are about.
+  C2. "The model is not robust to r*" is true by construction, because r* is defined by how much the output moves. The
+      falsifiable comparison is between directions chosen without the output: natural (a' - a'', Att(x') - Att(x''),
+      own Att(x)) against meaningless ones with the same norm and the same covariance. r* is kept as the upper bound.
+  C3. Directions of the form a' - x also remove x, which inflates their effect (Lee & Heimersheim 2024, arXiv 2410.12555).
+      Natural directions are therefore differences of two other activations; a' - x has its own Gaussian control.
+  C4. Obs 3 cannot hold locally: +r and -r have the same slope up to sign, and KL is even in r to leading order. Any
+      asymmetry must come from curvature, so it is tested on radii: grad_up vs grad_down, opt_up vs opt_down.
+  C5. S = log f(y|.) by default instead of <LN(g), e_y>: a logit can rise together with all others.
+  C6. argmax of S on ||r|| = c is not unique once f(y|x + r) reaches 1. Added flip_min, the smallest r that changes
+      whether y is the argmax (the note's definition 2 for the worst direction). c is kept at 0.1-1 E||Att||.
+  C7. Case 1 vs case 2 is not readable from KL or p: both are flat at x and saturate even for a linear network. Null model:
+      KL along z(0) + t dz/dt(0). Lambda = t_lin / t_c (radii at which null and network reach tau): 1 = case 2, >> 1 = case 1.
+  C8. A norm bound limits the trivial maximiser e_y but does not remove it. Measured instead: share of the change of the
+      centred logit carried by the skip connection, and cos(r*, e_y) against the unembeddings of other contexts' y.
+  C9. The C-shaped region drawn in the note: whole rays are stored; `reentry` = share of rays that come back below tau.
+  C10. Half of the contexts have y = argmax, half not. Pushing further towards a y that is already the argmax crosses no
+      boundary, so pooling the two hides the effect of Obs 2.
+  Which shape is better (1 or 2)? For two clusters a, b of activations with noise sigma, the optimal output at a + t D,
+      D = b - a, is (1 - w) P_a + w P_b with w = sigmoid((t - 1/2) ||D||^2 / sigma^2 + log(pi_b / pi_a)): a step when real
+      activations leave a gap along r (token identity), close to linear when they fill it (graded quantities). So neither
+      is better in general. Note: at fixed ||D||, more noise makes this boundary softer, so Matthew's sharper
+      boundaries under more training noise need ||D|| to grow or the no-noise model to be far from this optimum. Checkable.
+
+Experiments (one compute run per model; GPT-2 and Qwen3-0.6B, start layers 1, n/4, n/2, 3n/4, perturbing the last token only):
+  E1. Robust radius t_c (KL >= tau = 0.1 nats) per direction kind (radius.png). Obs 1 -> meaningless > natural at matched
+      covariance (act_cov vs act_diff, attn_cov vs attn_diff). H0 -> equal within each pair.
+  E2. +- asymmetry of grad / opt radii, per y group (radius.png, flip.png). Obs 3 -> down radii > up radii.
+  E3. Lambda per kind (linearity.png, rays.png). Case 1 -> Lambda >> 1; case 2 -> about 1.
+  E4. Boundary distance in units of E||Att|| and of the distance between two real x (flip.png).
+  E5. What r* is (optimum.png): cos with grad S(x) per c, cos with e_y vs other tokens, skip share, variance of real x along r*.
+Predictions (user, before running):
+  E1: ____   E2: ____   E3 (random / attention / token swap / r*): ____   E4: ____   E5: ____
+Related: Janiak et al. 2024 (arXiv 2409.17113; stable regions), Ferreira da Silva & Heimersheim 2026 (arXiv 2606.24964; LLMs
+  are less robust along pure feature directions than along mixtures; a different definition of a meaningful direction).
+  Own earlier result N06 (GPT-2): the small-r adversarial direction matches PGD at 0.03 x scale (|cos| 0.93-0.99), not at 0.3 (~0.2).
+Sanity checks in the code: cached last-token map == full model (asserted on real models at start-up, tested on tiny Qwen3);
+  search on a sphere and nearest-boundary search against closed-form answers; compute.py prints random contexts; plot.py
+  flags every r*(c) that has no unique optimum.
+Pipeline check, NOT a result (8 contexts of Python docstrings): maximising <LN(g), e_y> in GPT-2 at layer 1, c = 0.3 E||Att||,
+  raised z_y by 138 and the mean logit by 137, and log f(y) fell in 5/8 contexts; not seen in Qwen3. log f(y|x + r*) reached
+  0.00 at c = E||Att|| in GPT-2 layer 1 and Qwen3 layer 1. E||Att|| / ||x|| is 0.65 at GPT-2 layer 1 but 0.15 at layer 3.
+Not covered: "should". A pretrained model only shows what is. Decisive follow-up (needs training, e.g. Matthew's setup): add noise
+  of equal covariance in two random subspaces, independent of y in one and encoding a bit of y in the other. Obs 1 + 2 ->
+  plateaus form only along the first. Random-init control is left out: its outputs barely move, so tau is never reached.
+Stop rule: report after E1-E5 on both models.
