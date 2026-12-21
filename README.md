@@ -12,13 +12,15 @@ common/                  reusable across experiments (import as `common.<module>
   steering.py            steered passes with a reusable KV cache, continuations, greedy decoding
   joint_kl.py            m-token joint KL estimator (prefix tree + Monte-Carlo tail)
   metrics.py             next-token KL, norm ratio, in-plane projection
-  last_token.py          last-token forward from a layer (also with cached context), Jacobian norm to the logits
+  last_token.py          last-token forward from a layer, Jacobian norm to the logits
   surfaces.py            flat / slerp-like surfaces through three points, grids on them
   plotting.py            minimal matplotlib style, heat maps, boundaries, arrow fields
+  data.py                JSON-lines read / write, Wikipedia articles (data-preparation scripts)
 experiments/
   plateau_plane/         argmax tokens, Jacobian norm and KL on a surface through three sentences (GPT-2)
   steering_basins/       steering vectors, basin check, joint-KL and norm-ratio heatmaps (Qwen3-8B)
-  robust_directions/     to which directions is an LM robust: rays from natural activations (GPT-2, Qwen3-0.6B)
+  steering_vat/          steering-vector adversarial training pilot, en->zh direction (Qwen3-1.7B, LoRA)
+  concept_probe/         concept vs suppression: all-layer steering-VAT vs all-layer ablation (Qwen3-1.7B)
 tests/                   pytest on a tiny random Qwen3 (CPU, ~1 min)
 ```
 
@@ -55,6 +57,22 @@ python experiments/steering_vat/train.py --layer L --s50 S --seed 0 --output-dir
 python experiments/steering_vat/plot.py outputs/steering_vat/e0 outputs/steering_vat/m1_seed* --output-dir outputs/steering_vat/plots
 ```
 
+## concept_probe
+
+Concept vs suppression (research_log.md, 2026-12-15): is the en->zh direction v̂_14 of Qwen3-1.7B a concept or a
+behavior switch? Variants M0, all-layer ablation M_abl^all (and a partial M_abl^all(β) matched to M1_all), a random-
+direction ablation, and M1_all (steering-VAT with the push at a random layer per sequence) go through a layer sweep of
+the steering threshold and a battery: Chinese grammar Q&A (blind-judged), zh->en and en->zh translation, language naming.
+`decide.py` holds the pre-registered decision rules; the full pipeline is in the docstring of `concept.py`.
+
+```bash
+python experiments/concept_probe/prepare.py --steering-data data/steering_vat --out-dir data/concept   # once
+python experiments/concept_probe/concept.py --vectors <E0>/numeric/vectors_m0.pt --data-dir data/steering_vat \
+    --concept-dir data/concept --variants m0 rand --tasks sweep battery --output-dir outputs/concept/e0
+python experiments/concept_probe/judge.py prepare --models m0=<dir> abl=<dir> ... --out <dir>/judge
+python experiments/concept_probe/report.py --sweeps m0=<dir> ... --batteries m0=<dir> ... --output-dir <dir>
+```
+
 ## plateau_plane
 
 Three sentences `prefix + " " + word` give three last-token activations at layer L. On a grid over the surface through
@@ -69,31 +87,10 @@ python experiments/plateau_plane/plot.py outputs/plateau_plane/gpt2/<file>.pt
 
 Follow-ups on the same surface (each has a compute and a plot script):
 `layers_*` (trajectories of the grid through the layers, planes through the anchors or random points), `spectrum_*`
-(singular value spectra of the start -> layer-l Jacobian at chosen start points, random-init control). `run_models.sh` computes the sensitivity maps for GPT-2, Pythia-160m,
-Qwen3-0.6B and Llama-3.2-1B on two prompts, and `run_spectra.sh` the spectra on top of them.
-
-## robust_directions
-
-Natural contexts x_1:n (Wikipedia) with their corpus next token y, half with y = argmax f(·|x) and half not. The
-last-token activation x at layer L is moved along rays x + t u, and the next-token distribution is compared with the
-clean one. Direction kinds (`rays.py`): **meaningless** (isotropic; Gaussians with the covariance of activations or of
-attention outputs), **natural** (differences of two other contexts' activations or attention outputs; ± the context's
-own attention output), **replace x** (towards another real activation; its Gaussian control), **targeted** (e_y, ±∇S(x),
-r\*(c) = argmax / argmin of S(x + r) on ‖r‖ = c, and `flip_min`, the smallest r that changes whether y is the argmax).
-S = log f(y|·), or the logit ⟨LN(g), e_y⟩ with `ascent.objective=logit`. Motivation, hypotheses and predictions:
-research_log.md, 2026-12-18.
-
-```bash
-python experiments/robust_directions/prepare_data.py            # once, needs internet
-bash experiments/robust_directions/run_models.sh                # GPT-2 and Qwen3-0.6B, compute + plots
-python experiments/robust_directions/plot.py outputs/robust_directions/gpt2/additive_logp --tau 0.5   # other threshold
-python experiments/robust_directions/compute.py --set geometry=sphere                  # constant-norm rotations
-```
-
-Figures (radii in units of E‖Att‖, the mean norm of the attention output that last wrote to x): `radius.png` (first ‖r‖
-with KL ≥ τ), `flip.png` (first ‖r‖ that changes the argmax), `linearity.png` (radius predicted by the slope at x over
-the actual one: 1 = linear, ≫ 1 = plateau with a boundary), `rays.png` (the curves), `optimum.png` (what r\* looks like);
-all numbers in `summary.csv`.
+(singular value spectra of the start -> layer-l Jacobian at chosen start points, random-init control), `offsurface_*`
+(the same spectra at the spectrum start points, at real-token activations, and at points rotated off the anchor span).
+`run_models.sh` computes the sensitivity maps for GPT-2, Pythia-160m, Qwen3-0.6B and Llama-3.2-1B on two prompts, and
+`run_spectra.sh` the spectra on top of them.
 
 ## steering_basins
 

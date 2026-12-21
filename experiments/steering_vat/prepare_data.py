@@ -12,30 +12,14 @@ characters), shuffled with --seed. Usage:
 """
 
 import argparse
-import json
 import os
 import random
+import sys
 
 from datasets import load_dataset
 
-
-def write_jsonl(path, rows):
-    with open(path, 'w', encoding='utf-8') as f:
-        for r in rows:
-            f.write(json.dumps(r, ensure_ascii=False) + '\n')
-    print(f"wrote {len(rows)} rows to {path}")
-
-
-def wikipedia(lang, n_docs, max_chars, min_chars):
-    ds = load_dataset('wikimedia/wikipedia', f'20231101.{lang}', split='train', streaming=True)
-    texts = []
-    for row in ds:
-        text = row['text'].strip()
-        if len(text) >= min_chars:
-            texts.append(text[:max_chars])
-        if len(texts) >= n_docs:
-            break
-    return texts
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
+from common.data import wikipedia, write_jsonl  # noqa: E402
 
 
 def main():

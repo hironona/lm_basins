@@ -11,7 +11,6 @@ norm. `Residual` puts one forward pre-hook on every decoder layer and on the fin
     capture : keep the residual at chosen layers.
 """
 
-import json
 import os
 import sys
 from contextlib import contextmanager, nullcontext
@@ -20,7 +19,9 @@ from typing import Dict, List, Optional
 import torch
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', '..'))
 sys.path.insert(0, os.path.join(HERE, '..', 'steering_basins'))
+from common.data import read_jsonl  # noqa: E402,F401  (train / eval / concept_probe import it from here)
 from labels import classify  # noqa: E402  (en / zh / other by script)
 
 DTYPES = {'float32': torch.float32, 'bfloat16': torch.bfloat16}
@@ -45,14 +46,6 @@ def base_lm(model):
 def core(model):
     """The decoder stack (Qwen3Model): .layers, .norm. Calling it skips the unembedding."""
     return base_lm(model).model
-
-
-def read_jsonl(path: str, n: Optional[int] = None) -> List[Dict]:
-    with open(path, encoding='utf-8') as f:
-        rows = [json.loads(line) for line in f]
-    rows = rows if n is None else rows[:n]
-    assert n is None or len(rows) == n, f"{path} has {len(rows)} rows, need {n}"
-    return rows
 
 
 def chat(tok, text: str) -> str:

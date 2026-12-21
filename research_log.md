@@ -312,6 +312,217 @@ Dropped the ambient PCA dimension (k90 / participation ratio of the point cloud)
 it measures how much the 2D sheet bends, not its intrinsic dimension (see plateau-layers-models). The plane-free
 question is answered by spectrum_*. The numbers logged above came from the removed code.
 
+### 2026-11-30 Plan (proposed, awaiting approval): adversarial directions and plateaus   (stage: exploration)
+Direction from user: explore how adversarial directions r*_eps(x) = argmax_{||r|| <= eps} KL(p(.|x) || p(.|x + r))
+  relate to plateaus / attractor basins; the idea is that r* is a "loophole" of the plateau that changes the prediction
+  from anywhere. User asked Claude to choose several explorations by information gain.
+Goal of this batch: (1) is r* a property of the model (one shared direction), of each plateau, or of each point?
+  (2) are plateau interiors robust in every direction, or flat in the plane but with a sharp hole along r*?
+Small-eps form: KL(p_x || p_{x+r}) ~ 1/2 r^T G(x) r, G = J_z^T (diag p - p p^T) J_z (Fisher metric pulled back to the
+  layer-L last-token residual, J_z = dz/dx [V, d]); r* -> eps u_1(x), KL* ~ 1/2 eps^2 lambda_1(x).
+  (Prior metric ||dp/dx||_F^2 = tr(J_p^T J_p) weights tokens differently: G = J_p^T diag(1/p) J_p.)
+Hypotheses (Claude-proposed, user to assign probabilities):
+  H_glob:  u_1(x) is nearly the same direction at all points (zones, prompts, natural contexts) at a layer.
+  H_zone:  u_1 is shared within a plateau but differs between plateaus.
+  H_local: u_1 varies point to point (no shared loophole).
+  H_dec:   u_1 is set by the top-2 tokens, ~ grad_x (z_top1 - z_top2); points with the same top-2 pair share u_1.
+  H_hole vs H_iso: at plateau interiors kappa = lambda_1 / tr(G) is as high as or higher than at boundaries (flat in most
+     directions, one hole) vs lambda_1 shrinks with tr(G) (uniformly robust).
+  H0 (boring): u_1 is the residual stream's high-variance / outlier (massive-activation) direction or the radial
+     direction x / ||x||, i.e. "global" only because of scale.
+Experiments:
+  E0. sanity: G from forward-mode J_z == Hessian of r -> KL(p_x || p_{x+r}) at r = 0 (torch.func.hessian) on tiny Qwen3;
+      1/2 eps^2 lambda_1 vs exact KL at tiny eps. | local CPU, < 2 min
+  E1. full spectrum of G and u_1..u_5 on the plateau_plane grid (GPT-2, layer 0, both prompts, 24x24 grid). Maps of
+      log lambda_1, kappa, in-plane fraction of u_1; |cos(u_1(x), u_1(x'))| matrix ordered by zone; top-5 subspace
+      overlap (eigenvalue near-degeneracy). | Saion GPU ~5 min
+  E2. same at the last token of 200 random Wikipedia contexts (64 tokens), layers 0/3/6/9/11: pairwise |cos|; cos with
+      H0 candidates (top PCs of natural activations, largest-magnitude basis dims, x/||x||) and with grad(z_top1 - z_top2).
+      | ~5 min
+  E3. finite eps: PGD on the exact KL (50 steps, init +u_1, -u_1, random) at eps in {0.03, 0.1, 0.3, 1} x scale, on ~30
+      grid points (stratified by zone, low/high sensitivity) + 50 contexts. KL(PGD) vs KL(eps u_1) vs matched-norm random;
+      cos(r*_PGD, u_1); argmax after the attack (one shared target token?); flip distance along u_1 / random / in-plane.
+      | ~5 min
+  E4. control: random-init GPT-2, E1/E2 cosine statistics only. | ~3 min
+Simpler alternative considered: power iteration for u_1 only (cheaper) - not needed, full spectrum per point is cheap on
+  GPU and gives the number of loopholes. u_1 is the proxy for r*; E3 validates it against PGD before using it at scale.
+Stop rule: report after E0-E4; Qwen3-0.6B only if GPT-2 shows a shared direction (separate approval).
+
+### 2026-11-30 Plan approved (user): run E0-E4 as proposed, "stick to simple metrics and methods". Run on Saion.
+No probability predictions were written by the user before running; the hypotheses (H_glob, H_zone, H_local, H_dec,
+H_hole/H_iso, H0) were fixed in the plan above. Tests of those hypotheses are pre-hoc; any other reading is post-hoc.
+Setup: slurm/ (YamadaU / nonaka / lm_basins), GPT-2 in /bucket/YamadaU/nonaka/models, wiki_en.jsonl copied from
+  steering_basins/data. Job 4847891 (--quick) and 4847896 (full, 33 min on one A100), commit efad6d5 + uncommitted
+  experiments/adversarial/{compute,plot}.py, common/fisher.py, tests/test_fisher.py.
+  Results: /work/YamadaU/nonaka/lm_basins/lm_basins-4847896.qiUqta/{numeric,plots} (copy to /bucket failed: ssh host key
+  for `saion` changed; results not moved yet).
+Definitions: x = last-token residual at layer L; G = J^T (diag p - p p^T) J, J = dz/dx [V, d]; lambda_1 >= ... its
+  eigenvalues, u_1 the top eigenvector (small-eps adversarial direction, sign-free); kappa = lambda_1 / tr G;
+  |cos| always sign-free; scale = anchor triangle size (grid) or ||x|| (contexts).
+Sanity (E0): tiny Qwen3 - G == torch.func.hessian of r -> KL(p_x || p_{x+r}) at 0; KL(+-eps u_1) / (1/2 eps^2 lambda_1)
+  within 5% at eps = 0.01 ||x||; PGD from a random start reaches cos > 0.98 with u_1. Both pass. On GPT-2 the same ratio
+  is 1.02-1.22 at eps = 0.03 x scale (all groups).
+
+### [N01] Is $u_1$ one model-wide direction (H_glob)?
+parent: none | status: refuted
+finding: contexts: pairwise median $|\cos|$ 0.04-0.055 vs random 0.026
+date: 2026-11-30 15:00 | exp_id: lm_basins-4847896
+Question / hypothesis: H_glob, u_1(x) nearly the same at all points (zones, prompts, contexts) at a layer.
+Prediction: none with a probability (plan listed the hypothesis only).
+Ran: `slurm/submit.sh --time=0-02:00:00 slurm/adversarial.sh`; `plot.py <job>/numeric/adversarial.pt`
+Result: pairwise |cos(u_1(x), u_1(x'))| over 200 Wikipedia last tokens, median (IQR): L0 0.043 (0.020-0.076), L3 0.048,
+  L6 0.051, L9 0.055, L11 0.042; random unit vectors 0.026. Plateau grids (layer 0): 0.11 / 0.07 (all point pairs).
+  Figure: plots/globality.png (left)
+Prediction vs outcome: H_glob refuted at every layer.
+Interpretation [pre-hoc test]: no single "loophole" direction of GPT-2; whatever is shared is local.
+Concerns: one model; 200 contexts; last token only.
+
+### [N02] Is $u_1$ shared within a plateau (H_zone)?
+parent: N01 | status: supported
+finding: within zone median $|\cos|$ 0.19-0.81 vs between 0.06-0.08
+date: 2026-11-30 15:00 | exp_id: lm_basins-4847896
+Result: E1 grids (24x24, layer 0), median |cos| within zone (rows) x zone (cols), largest 3 zones:
+  "The house is":  ' the' 0.38 | ' and' 0.58 | ' enough' 0.81; ' and' x ' enough' 0.45; ' the' x others 0.07.
+  "I hate":        ' for' 0.47 | '.' 0.19 | ' correctness' 0.52; between 0.06-0.08.
+  The cos matrix has clear zone blocks (plots/cos_matrix.png); neighbour |cos| map is ~1 inside zones and drops at
+  argmax boundaries (plots/grid_maps.png, last column). Top-5 subspace overlap: median 0.09 / 0.07 over all pairs.
+Prediction vs outcome: H_zone supported over H_local, with large spread inside zones ('.' zone only 0.19).
+Interpretation [post-hoc]: u_1 is piecewise smooth and changes at argmax boundaries; the ' and' / ' enough' zones (the
+  big-large basin of earlier entries) share u_1 (0.45) while ' the' does not.
+Concerns: zones are argmax regions, not "sensitive-boundary" plateaus; 2 prompts; one layer.
+
+### [N03] Is $u_1$ the top-1 vs top-2 logit direction (H_dec)?
+parent: N02 | status: supported
+finding: median $|\cos(u_1, \nabla(z_1-z_2))|$ 0.64-0.91 (grid), 0.68-0.78 (ctx)
+date: 2026-11-30 15:00 | exp_id: lm_basins-4847896
+Result: |cos(u_1, grad_x(z_top1 - z_top2))| median (IQR): grid house 0.64 (0.32-0.87), grid hate 0.91 (0.62-0.96);
+  contexts L0 0.68, L3 0.75, L6 0.78, L9 0.76, L11 0.78 (IQR ~0.4-0.93). Grid pairs with the same top-2 pair: |cos| 0.38 /
+  0.39 vs 0.10 / 0.07 for different pairs. ' and' and ' enough' share the runner-up ',' and share u_1 (0.45).
+  But the ' the' zone has one top-2 pair (' the', ' a') everywhere and only 0.38 within-zone |cos|.
+Interpretation [post-hoc]: the small-eps adversarial direction is mostly "move logit mass from top-1 to top-2"; the
+  zone sharing in N02 is largely the shared runner-up. The rest (|cos| 0.3-0.6 cases) is not explained by top-2 alone.
+
+### [N04] Is $u_1$ a scale / outlier direction (H0)?
+parent: N01 | status: refuted
+finding: PC1, radial $\approx$ random; outlier dims 0.15-0.18 at L3-9
+date: 2026-11-30 15:00 | exp_id: lm_basins-4847896
+Result (median |cos| over contexts; random single direction 0.026, random 10-dim subspace 0.11): PC1 0.007-0.025;
+  radial x/||x|| 0.011-0.045; norm of projection on top-10 PCs 0.17-0.24; largest of the top-5 mean-|x| dims 0.02 (L0),
+  0.15 / 0.18 / 0.14 (L3 / L6 / L9), 0.02 (L11). plots/globality.png (right)
+Interpretation: H0 rejected as the main explanation. A weak but above-random component on the massive-activation dims
+  at middle layers [post-hoc, not examined further].
+
+### [N05] Are plateau interiors flat except for one hole (H_hole vs H_iso)?
+parent: none | status: refuted
+finding: $\kappa$ rises with sensitivity (Spearman 0.38 / 0.87 grids)
+date: 2026-11-30 15:00 | exp_id: lm_basins-4847896
+Result: kappa median (IQR): grid house 0.67 (0.60-0.76), grid hate 0.55 (0.42-0.64); contexts 0.43 (L0) -> 0.18 (L11).
+  Spearman(kappa, log10 ||dp/dx||_F): 0.38 / 0.87 (grids), 0.18-0.48 (contexts), all p < 0.01. log10 lambda_1 is nearly
+  linear in log10 ||dp/dx||_F (plots/kappa_vs_sensitivity.png). PR of G: 2.1 / 3.2 (grids), 4.2 (L0) -> 17 (L11).
+Prediction vs outcome: H_hole (interior kappa >= boundary kappa) not supported; boundaries are MORE one-directional
+  (kappa -> 1), interiors spread G over a few more directions. Same direction as the earlier spectrum result (PR lower at
+  boundaries).
+Interpretation [post-hoc]: G is very low-rank everywhere (PR 2-17 of 768), so "one or a few holes" is the norm, not a
+  plateau-specific property; plateau interiors are not more hole-like than boundaries.
+Concerns: lambda_1 and ||dp/dx||_F are computed from the same J, so their correlation is partly built in.
+
+### [N06] Is $u_1$ a valid proxy for the finite-$\epsilon$ adversarial direction?
+parent: none | status: supported
+finding: $|\cos(r^*_{PGD},u_1)|$ 0.93-0.99 at $\epsilon$=0.03, 0.56-0.89 at 0.1
+date: 2026-11-30 15:00 | exp_id: lm_basins-4847896
+Result (eps in units of scale, medians; PGD 50 steps, best of inits +u_1, -u_1, random):
+  |cos(r*_PGD, u_1)| at eps 0.03 / 0.1 / 0.3 / 1: anchors 0.99/0.89/0.18/0.47, grid low 0.97/0.75/0.12/0.46,
+  grid high 0.93/0.64/0.20/0.35, ctx L0 0.98/0.63/0.22/0.37, ctx L6 0.96/0.56/0.21/0.32.
+  KL(PGD)/KL(eps u_1): 1.02-1.25 at 0.03, 1.3-2.4 at 0.1, 3-26 at 0.3. KL(eps u_1)/KL(random, matched norm): 290-650 at
+  0.03. KL(eps u_1)/(1/2 eps^2 lambda_1): 1.02-1.22 at 0.03; at 1: 0.34 (anchors), 0.02 (grid high).
+  plots/attack_kl.png
+Interpretation: u_1 is the adversarial direction up to eps ~ 0.03-0.1 x scale; beyond that the worst case is a
+  different, nonlinear direction (cos ~0.2) and the quadratic model breaks first at boundary points.
+Concerns: 50 PGD steps; at large eps PGD may be a local maximum (it still beats u_1 by 3-37x).
+
+### [N07] Does the attack push every point to one shared "sink" token?
+parent: N06 | status: refuted
+finding: top target token covers 4-25% of points at max $\epsilon$
+date: 2026-11-30 15:00 | exp_id: lm_basins-4847896
+Result: argmax after PGD at eps = 1 x scale: most common token 1/6 anchors, 3/12 grid low (' correctness', the
+  neighbouring zone in "I hate"), 2/12 grid high, 2/50 contexts at L0 and L6 (word-piece tokens, '\n', ' To').
+  Flip distance (first argmax change along a ray, units of scale): min over +-u_1 vs median over 8 random directions
+  ratio 10^-0.5 to 10^-2 (all groups); vs min over 8 in-plane directions ~1 (anchors 0.28 vs 0.36, grid low 0.50 vs
+  0.36, grid high 0.025 vs 0.079). plots/flip_distance.png
+Interpretation [post-hoc]: no universal sink; at plateau points the nearest decision change along u_1 is about as far
+  as the nearest in-plane boundary, so the off-plane "hole" is not much closer than the visible boundary.
+Concerns: min over 2 vs 8 directions is not a matched comparison; flip = argmax change, not a basin change.
+
+### [N08] Control: is a shared $u_1$ an architecture effect (random-init GPT-2)?
+parent: N01 | status: inconclusive
+finding: random init shares $u_1$ MORE: median $|\cos|$ 0.20-0.33
+date: 2026-11-30 15:00 | exp_id: lm_basins-4847896
+Result: random-init GPT-2 (N(0, 0.02) weights): pairwise |cos| contexts L0 0.20, L6 0.30, house grid 0.33; kappa 0.021
+  (L0), 0.006 (L6) vs 0.43 / 0.35 trained.
+Interpretation [post-hoc]: at init G is nearly isotropic (tiny kappa) but its top direction is shared across inputs;
+  training makes G low-rank and input-dependent. Not examined: what the shared init direction is.
+Next: user to decide.
+
+### 2026-11-30 results moved
+Job 4847896 results moved (user approved) with slurm/recover_results.sh to
+/bucket/YamadaU/nonaka/lm_basins/results/lm_basins-4847896/{numeric,plots}; the /work copy is gone. The quick test job
+(lm_basins-test-4847891) is still on /work/YamadaU/nonaka/lm_basins/.
+
+### Plan: off-surface Jacobian spectra from resid_post_0 (stage: exploration) — 2026-12-04, approved
+Direction from user: compare how much the effective dimension of J_l = dh_l/dx0 drops at off-distribution points vs
+  on-manifold points; GPT-2, "The house is" + [big, large, in], start layer L = 1 (resid_post_0 =
+  blocks.1.hook_resid_pre), spherical surface. (A norm-scaling variant x -> c x was drafted and dropped by the user.)
+Goal: is the compression in 2.4 of HANDOFF.md (PR of J_l falling to 1.4-3 at ln_final) specific to in-distribution
+  points?
+Hypotheses (user): H0 compression is due to on-manifold-ness (off points compress less); H1 the opposite of H0.
+  Boring: off points differ only in overall gain / sensitivity; distance from the anchor span may not track distance
+  from real activations; random directions in R^768 also remove structured (outlier) coordinates.
+On-manifold bases (user: both): 3 anchors; 6 low + 6 high sensitivity grid points of the L = 1 map (bottom / top 20%
+  of log10 ||dp/dx||_F, seed 0); 12 random vocab tokens t as the last token (e_t = their resid_post_0 activation).
+Off points: x(phi) = ||x_s|| (cos phi x_s/||x_s|| + sin phi n), n a unit vector orthogonal to span(a_0, a_1, a_2, x_s),
+  one n per base and direction type, phi in {0.1, 0.3, 1.0} x theta_A (theta_A = max pairwise anchor angle at L = 1).
+  E1: n random Gaussian. E2: n from the data, e_t - e_t' for two random tokens, projected and normalized.
+Metrics: PR(J_l) = (sum s^2)^2 / sum s^4 per layer and for ln_final output; k90; exact ||dp/dx||_F (closed form from
+  J_LN); argmax; delta(x) = min_t ||x - e_t|| / median_t ||e_t|| over all 50257 tokens (reference: the same for real
+  tokens, excluding themselves).
+Main comparison: paired dPR_LN(phi) = PR(J_LN; x(phi)) - PR(J_LN; x_s), per base group, median and #positive / n.
+E0: sensitivity map at L = 1 (res 100, 32 probes). Sanity: L = 0 map (res 64) + spectrum_compute.py reproduces the
+  laptop medians (n_tenth low 4 / high 8 / anchors 7); e_t of the anchor words == anchors; grid inside the span;
+  ||x(phi)|| = ||x_s|| and angle(x(phi), x_s) = phi. One Saion job, 1 A100 (yamadau), est. < 15 min.
+Predictions: user gave no numbers (exploratory; "probabilities depend on how off points are made").
+Ran: job lm_basins-offsurface-4853857 (quick test 4853853), code uncommitted on top of 721325f.
+
+### [N09] Is the PR collapse of $J_{LN}$ specific to on-manifold start points (L = 1)?
+parent: none | status: inconclusive
+finding: off points (up to $\varphi=\theta_A$) keep PR$_{LN}$ 1.1-4.5, like on points
+date: 2026-12-04 17:30 | exp_id: lm_basins-offsurface-4853857
+Question / hypothesis: user H0: compression comes from on-manifold-ness, so off points compress less; H1 the opposite.
+Prediction (written before running): none given (exploratory).
+Ran: `slurm/submit.sh --time=0-01:00:00 --job-name=lm_basins-offsurface slurm/plateau_offsurface.sh` (1 A100, 9.5 min),
+  code uncommitted on top of 721325f; config: numeric/config.json. Results on
+  /work/YamadaU/nonaka/lm_basins/lm_basins-offsurface-4853857.LtEZih (scp to /bucket failed, saion host key).
+Setup check: theta_A = 0.664 rad; e_t of the anchor words == anchors; grid inside the anchor span; exact vs
+  64-probe Hutchinson ||dp/dx||_F median |log10 ratio| 0.019. Layer-0 GPU rerun reproduces the laptop medians
+  n_tenth(LN) anchors 7 / low 4 / high 8 and PR(LN) 3.0 / 2.2 / 1.4.
+Result (27 bases: 3 anchors, 6 low, 6 high, 12 random tokens; 2 direction types x phi in {0.1, 0.3, 1} theta_A):
+  delta = min_t ||x - e_t|| / median ||e_t|| (median 64.6): real tokens to their nearest other token median 0.42
+  (5-95% 0.24-0.70); surface bases low 0.31, high 0.33 (inside the token range); off points 0.06-0.37 at phi <= 0.3,
+  0.58-0.68 at phi = theta_A (upper end of the token range).
+  PR(J_LN) medians at phi = 0 -> theta_A (random n / data n): anchors 2.65 -> 3.01 / 1.48; low 2.42 -> 1.82 / 1.68
+  (0/6 and 0/6 pairs higher); high 1.54 -> 1.98 / 2.44 (5/6, 5/6 higher); tokens 2.76 -> 2.94 / 3.07 (7/12, 5/12).
+  |dPR| <= 0.11 at phi <= 0.3 theta_A in every group. All 189 points: PR(J_LN) 1.1-5.1 of 768.
+  dPR at phi = theta_A vs dlog10 ||dp/dx||_F: Spearman -0.36 (n = 54 pairs, p = 0.008); within low bases -0.83.
+  plots/offsurface_pr_ln.png, offsurface_delta.png, offsurface_layers.png; numeric/offsurface_summary.csv
+Prediction vs outcome: no prediction. H0 (off points compress less) not supported: no group shows a consistent rise
+  except high bases, and those start from the lowest PR.
+Interpretation [post-hoc]: within delta <= 0.7 the collapse to PR ~2-3 is a property of the region, not of on-manifold
+  points; at phi = theta_A PR moves toward ~2-3 from both sides (low/anchors down, high up), partly tracking the
+  change in sensitivity (points moved off a boundary become less one-directional).
+Concerns: the off points are not clearly off-distribution by delta (the farthest are at the 95th percentile of real
+  tokens' own isolation), so H0 is untested for strongly off points; nearest-token distance ignores the context-
+  dependent part of the manifold; one prompt, one layer, n = 3-12 per group; thin-line spread is as large as the shifts.
+Next: user to decide.
+
 ### 2026-12-04 spectrum-layer-bands — n_0.1 and n_[0.1,1) against layer (plot of existing data)
 Question (user): plot n_0.1 = #{gamma_i >= 0.1} and n_[0.1,1) = #{0.1 <= gamma_i < 1} (the earlier n_tenth / n_band),
   here at every layer l rather than only at the ln_final output.
@@ -862,3 +1073,13 @@ Not covered: "should". A pretrained model only shows what is. Decisive follow-up
   of equal covariance in two random subspaces, independent of y in one and encoding a bit of y in the other. Obs 1 + 2 ->
   plateaus form only along the first. Random-init control is left out: its outputs barely move, so tau is never reached.
 Stop rule: report after E1-E5 on both models.
+
+### 2026-12-21 Pipeline cleanup (user-directed)
+Kept pipelines: plateau_plane (incl. offsurface_*), steering_basins, steering_vat, concept_probe. Removed:
+  robust_directions (code, tests and the KV-cached LastTokenMap it added to common/last_token.py; last version in commit
+  f80283c) and adversarial (never committed; N01-N08, code archived as
+  /bucket/YamadaU/nonaka/lm_basins/archive/adversarial_code_20261221.tar.gz). Their log entries stay above.
+Simplified: common/data.py holds read_jsonl / write_jsonl / wikipedia (were copied in three data scripts and vat.py);
+  plateau_plane offsurface reuses spectrum's low / high point selection (pick_points), seed and chunk instead of
+  duplicating them in its config block, and the shared surface_grid helper. Selection and random draws are unchanged.
+reports/ (collaborator summaries) stays untracked and is now in .gitignore.
