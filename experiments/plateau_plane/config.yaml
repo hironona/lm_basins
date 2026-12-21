@@ -23,13 +23,3 @@ spectrum:
   n_random_init: 12                  # random grid points for the random-init control
   chunk: 256                         # basis tangents per forward-mode batch
   seed: 0
-# offsurface_compute.py / offsurface_plot.py (on-manifold vs off-surface start points, 2026-12-04 plan);
-# the low / high bases, seed and chunk come from the spectrum block
-offsurface:
-  n_tokens: 12                       # random vocabulary tokens as in-distribution bases
-  directions: [random, data]         # off direction n: Gaussian / difference of two real-token activations
-  phi: [0.1, 0.3, 1.0]               # angle from the base, x theta_A (max pairwise anchor angle)
-  n_delta_ref: 1000                  # real tokens for the nearest-token distance reference
-  token_batch: 4096                  # tokens per forward batch for the vocabulary activations
-  check_probes: 64                   # Hutchinson probes for the sensitivity cross-check at the bases
-  quick: {n_low: 1, n_high: 1, n_tokens: 1, phi: [1.0], n_delta_ref: 50, check_probes: 8}

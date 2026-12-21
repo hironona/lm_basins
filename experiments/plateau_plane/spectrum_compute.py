@@ -58,18 +58,6 @@ def outputs(model, z, layer, contexts):
     return torch.stack(out, dim=1)
 
 
-def pick_points(smap, cfg, rng):
-    """[(category, grid index)]: cfg n_low / n_high points drawn at random from the bottom / top `quantile` of
-    log10 ||dp/dx||_F on the sensitivity map smap (plateau interior / sensitive boundary)."""
-    logs = np.log10(smap['prob_jacobian_norm'].numpy())
-    lo, hi = np.quantile(logs, [cfg['quantile'], 1 - cfg['quantile']])
-    picks = []
-    for cat, pool, n in (('low', np.flatnonzero(logs <= lo), cfg['n_low']),
-                         ('high', np.flatnonzero(logs >= hi), cfg['n_high'])):
-        picks += [(cat, int(i)) for i in rng.choice(pool, size=n, replace=False)]
-    return picks
-
-
 def jacobians(model, x0, layer, contexts, chunk):
     """Exact Jacobians of every output w.r.t. x0 [d] -> [n_out, d_out, d_in] (forward mode, d basis tangents)."""
     d = x0.shape[0]
@@ -109,8 +97,12 @@ def main():
         pick = rng.choice(len(grid), size=cfg['n_random_init'], replace=False)
         cats += ['random'] * len(pick); idx += pick.tolist()
     else:
-        for cat, i in pick_points(smap, cfg, rng):
-            cats.append(cat); idx.append(i)
+        logs = np.log10(smap['prob_jacobian_norm'].numpy())
+        lo, hi = np.quantile(logs, [cfg['quantile'], 1 - cfg['quantile']])
+        for cat, pool, n in (('low', np.flatnonzero(logs <= lo), cfg['n_low']),
+                             ('high', np.flatnonzero(logs >= hi), cfg['n_high'])):
+            pick = rng.choice(pool, size=n, replace=False)
+            cats += [cat] * n; idx += pick.tolist()
     x0s = torch.cat([anchors, grid[[i for i in idx if i >= 0]]])
     print(f"{config['model']}{' (random init)' if args.random_init else ''}: {len(cats)} start points, "
           f"d={model.cfg.d_model}, {model.cfg.n_layers - layer + 1} outputs each")

@@ -87,8 +87,7 @@ python experiments/plateau_plane/plot.py outputs/plateau_plane/gpt2/<file>.pt
 
 Follow-ups on the same surface (each has a compute and a plot script):
 `layers_*` (trajectories of the grid through the layers, planes through the anchors or random points), `spectrum_*`
-(singular value spectra of the start -> layer-l Jacobian at chosen start points, random-init control), `offsurface_*`
-(the same spectra at the spectrum start points, at real-token activations, and at points rotated off the anchor span).
+(singular value spectra of the start -> layer-l Jacobian at chosen start points, random-init control).
 `run_models.sh` computes the sensitivity maps for GPT-2, Pythia-160m, Qwen3-0.6B and Llama-3.2-1B on two prompts, and
 `run_spectra.sh` the spectra on top of them.
 

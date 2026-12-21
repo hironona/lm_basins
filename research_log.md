@@ -1075,11 +1075,10 @@ Not covered: "should". A pretrained model only shows what is. Decisive follow-up
 Stop rule: report after E1-E5 on both models.
 
 ### 2026-12-21 Pipeline cleanup (user-directed)
-Kept pipelines: plateau_plane (incl. offsurface_*), steering_basins, steering_vat, concept_probe. Removed:
+Kept pipelines: plateau_plane, steering_basins, steering_vat, concept_probe. Removed:
   robust_directions (code, tests and the KV-cached LastTokenMap it added to common/last_token.py; last version in commit
-  f80283c) and adversarial (never committed; N01-N08, code archived as
+  f80283c), plateau_plane offsurface_* (N09; user: not needed, never merged into main; last version in commit ffdaed1)
+  and adversarial (never committed; N01-N08, code archived as
   /bucket/YamadaU/nonaka/lm_basins/archive/adversarial_code_20261221.tar.gz). Their log entries stay above.
-Simplified: common/data.py holds read_jsonl / write_jsonl / wikipedia (were copied in three data scripts and vat.py);
-  plateau_plane offsurface reuses spectrum's low / high point selection (pick_points), seed and chunk instead of
-  duplicating them in its config block, and the shared surface_grid helper. Selection and random draws are unchanged.
+Simplified: common/data.py holds read_jsonl / write_jsonl / wikipedia (were copied in three data scripts and vat.py).
 reports/ (collaborator summaries) stays untracked and is now in .gitignore.
