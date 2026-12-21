@@ -10,29 +10,13 @@ Each line is {"text": ...}. Usage:
 """
 
 import argparse
-import json
 import os
+import sys
 
 from datasets import load_dataset
 
-
-def write_jsonl(path, texts):
-    with open(path, 'w', encoding='utf-8') as f:
-        for t in texts:
-            f.write(json.dumps({'text': t}, ensure_ascii=False) + '\n')
-    print(f"wrote {len(texts)} texts to {path}")
-
-
-def wikipedia(lang, n_docs, max_chars, min_chars):
-    ds = load_dataset('wikimedia/wikipedia', f'20231101.{lang}', split='train', streaming=True)
-    texts = []
-    for row in ds:
-        text = row['text'].strip()
-        if len(text) >= min_chars:
-            texts.append(text[:max_chars])
-        if len(texts) >= n_docs:
-            break
-    return texts
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
+from common.data import wikipedia, write_jsonl  # noqa: E402
 
 
 def instructions(name, n):
@@ -52,9 +36,9 @@ def main():
 
     for lang in ('en', 'zh'):
         write_jsonl(os.path.join(args.data_dir, f'wiki_{lang}.jsonl'),
-                    wikipedia(lang, args.n_docs, args.max_chars, args.min_chars))
-    write_jsonl(os.path.join(args.data_dir, 'harmful.jsonl'), instructions('mlabonne/harmful_behaviors', args.n_prompts))
-    write_jsonl(os.path.join(args.data_dir, 'harmless.jsonl'), instructions('mlabonne/harmless_alpaca', args.n_prompts))
+                    [{'text': t} for t in wikipedia(lang, args.n_docs, args.max_chars, args.min_chars)])
+    write_jsonl(os.path.join(args.data_dir, 'harmful.jsonl'), [{'text': t} for t in instructions('mlabonne/harmful_behaviors', args.n_prompts)])
+    write_jsonl(os.path.join(args.data_dir, 'harmless.jsonl'), [{'text': t} for t in instructions('mlabonne/harmless_alpaca', args.n_prompts)])
 
 
 if __name__ == '__main__':

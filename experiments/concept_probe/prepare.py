@@ -12,26 +12,16 @@ Data of the concept-vs-suppression battery (research_log 2026-12-15). Writes to 
 """
 
 import argparse
-import json
 import os
 import random
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', '..'))
 sys.path.insert(0, HERE)
+from common.data import read_jsonl, write_jsonl  # noqa: E402,F401  (judge.py imports them from here)
 from metrics import first_sentence, n_cjk  # noqa: E402
 from q1_items import items  # noqa: E402
-
-
-def write_jsonl(path, rows):
-    with open(path, 'w', encoding='utf-8') as f:
-        for r in rows:
-            f.write(json.dumps(r, ensure_ascii=False) + '\n')
-
-
-def read_jsonl(path):
-    with open(path, encoding='utf-8') as f:
-        return [json.loads(line) for line in f if line.strip()]
 
 
 def main():

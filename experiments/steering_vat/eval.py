@@ -32,7 +32,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, '..', '..'))
 sys.path.insert(0, HERE)
 from common.config import get_device, load_config  # noqa: E402
-from vat import (Residual, chat, core, encode, greedy, kl_rows, labels_of, layer_stats, load_model,  # noqa: E402
+from vat import (Residual, chat, core, encode, greedy, kl_rows, labels_of, load_model,  # noqa: E402
                  model_vectors, no_ctx, read_jsonl, steer_mask, teacher_forced_logprobs, unit, valid_positions)
 
 

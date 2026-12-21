@@ -5,6 +5,33 @@ flowchart TD
   classDef refuted fill:#FBE3D6,stroke:#D55E00,color:#333
   classDef inconclusive fill:#EEEEEE,stroke:#B0B0B0,color:#333
   classDef result fill:#FFFFFF,stroke:#555555,stroke-dasharray:4 3,color:#333
+  N01["<b>N01</b>#nbsp;Is#nbsp;$$u_1$$#nbsp;one model-wide direction (H_glob)?"]:::refuted
+  N01_r(["contexts: pairwise median#nbsp;$$|\cos|$$#nbsp;0.04-0.055 vs random 0.026"]):::result
+  N01 --- N01_r
+  N02["<b>N02</b>#nbsp;Is#nbsp;$$u_1$$#nbsp;shared within a plateau (H_zone)?"]:::supported
+  N02_r(["within zone median#nbsp;$$|\cos|$$#nbsp;0.19-0.81 vs between 0.06-0.08"]):::result
+  N02 --- N02_r
+  N03["<b>N03</b>#nbsp;Is#nbsp;$$u_1$$#nbsp;the top-1 vs top-2 logit direction (H_dec)?"]:::supported
+  N03_r(["median#nbsp;$$|\cos(u_1, \nabla(z_1-z_2))|$$#nbsp;0.64-0.91 (grid), 0.68-0.78 (ctx)"]):::result
+  N03 --- N03_r
+  N04["<b>N04</b>#nbsp;Is#nbsp;$$u_1$$#nbsp;a scale / outlier direction (H0)?"]:::refuted
+  N04_r(["PC1, radial#nbsp;$$\approx$$#nbsp;random; outlier dims 0.15-0.18 at L3-9"]):::result
+  N04 --- N04_r
+  N05["<b>N05</b>#nbsp;Are plateau interiors flat except for one hole (H_hole vs H_iso)?"]:::refuted
+  N05_r(["$$\kappa$$#nbsp;rises with sensitivity (Spearman 0.38 / 0.87 grids)"]):::result
+  N05 --- N05_r
+  N06["<b>N06</b>#nbsp;Is#nbsp;$$u_1$$#nbsp;a valid proxy for the finite-$$\epsilon$$#nbsp;adversarial direction?"]:::supported
+  N06_r(["$$|\cos(r^*_{PGD},u_1)|$$#nbsp;0.93-0.99 at#nbsp;$$\epsilon$$=0.03, 0.56-0.89 at 0.1"]):::result
+  N06 --- N06_r
+  N07["<b>N07</b>#nbsp;Does the attack push every point to one shared #quot;sink#quot; token?"]:::refuted
+  N07_r(["top target token covers 4-25% of points at max#nbsp;$$\epsilon$$"]):::result
+  N07 --- N07_r
+  N08["<b>N08</b>#nbsp;Control: is a shared#nbsp;$$u_1$$#nbsp;an architecture effect (random-init GPT-2)?"]:::inconclusive
+  N08_r(["random init shares#nbsp;$$u_1$$#nbsp;MORE: median#nbsp;$$|\cos|$$#nbsp;0.20-0.33"]):::result
+  N08 --- N08_r
+  N09["<b>N09</b>#nbsp;Is the PR collapse of#nbsp;$$J_{LN}$$#nbsp;specific to on-manifold start points (L = 1)?"]:::inconclusive
+  N09_r(["off points (up to#nbsp;$$\varphi=\theta_A$$) keep PR$$_{LN}$$#nbsp;1.1-4.5, like on points"]):::result
+  N09 --- N09_r
   N10["<b>N10</b>#nbsp;E0: does en->zh steering of Qwen3-1.7B have a usable threshold, and what does rank-1 ablation predict?"]:::supported
   N10_r(["l=14,#nbsp;$$s_{50}(v)=0.060$$; M0abl blocks#nbsp;$$v$$,#nbsp;$$c_\perp$$#nbsp;3.2x harder, zh prompts -> English"]):::result
   N10 --- N10_r
@@ -35,6 +62,11 @@ flowchart TD
   N24["<b>N24</b>#nbsp;Does any approach land in the C-without-R state (understands Chinese content without identifying it as Chinese)?"]:::supported
   N24_r(["yes:#nbsp;$$M_{abl}^{all}$$#nbsp;and#nbsp;$$M_{abl}^{all}(\beta^*)$$; not M1_all"]):::result
   N24 --- N24_r
+  N01_r --> N02
+  N02_r --> N03
+  N01_r --> N04
+  N06_r --> N07
+  N01_r --> N08
   N10_r --> N11
   N11_r --> N12
   N11_r --> N13

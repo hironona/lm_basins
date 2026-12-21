@@ -32,6 +32,21 @@
   Evidence: outputs/plateau_plane/spectrum_bands.png
 - **The tail of the linear Jacobian spectrum is not real compression**: along the weakest direction the finite-r gain
   is 4e3-3e4x s_d already at r = 0.01 x anchor triangle. Confidence: high (all 8 runs). Status: exploratory.
+- **GPT-2's small-eps adversarial direction u_1 (top eigenvector of the pulled-back Fisher metric G) is not a
+  model-wide loophole; it is shared within argmax zones and mostly equals grad(z_top1 - z_top2).** Pairwise |cos| over
+  200 contexts 0.04-0.055 (random 0.026) at layers 0-11; within zone 0.19-0.81 vs between 0.06-0.08; |cos(u_1,
+  grad(z_1 - z_2))| median 0.64-0.91. Random-init GPT-2 shares u_1 more (0.20-0.33). Confidence: medium (one model,
+  2 prompts). Status: exploratory. Evidence: lm_basins-4847896 plots/{globality,cos_matrix,grid_maps}.png
+- **G is low-rank everywhere, and boundaries are more one-directional than plateau interiors** (kappa = lambda_1 / tr G
+  rises with ||dp/dx||_F, Spearman 0.38 / 0.87 on the grids; PR 2-17 of 768). No plateau-specific "single hole".
+  Confidence: medium. Status: exploratory. Evidence: lm_basins-4847896 plots/kappa_vs_sensitivity.png
+- **u_1 = the finite-eps adversarial direction only up to eps ~ 0.03-0.1 x scale** (|cos(r*_PGD, u_1)| 0.93-0.99 at
+  0.03, ~0.2 at 0.3); no shared target token. Confidence: high for the proxy range. Evidence: plots/attack_kl.png
+- **The PR collapse of J_LN (to ~2-3 of 768) is not specific to on-manifold start points in GPT-2 "The house is"
+  from layer 1**: real tokens, surface points and points moved off the anchor span by up to theta_A (0.66 rad) all end
+  at PR 1.1-5.1; |dPR| <= 0.11 up to 0.3 theta_A. Caveat: the farthest off points are only at the 95th percentile of
+  real tokens' nearest-neighbour distance, so strongly off-distribution points are untested. Confidence: low-medium.
+  Status: exploratory. Evidence: lm_basins-offsurface-4853857 plots/offsurface_{pr_ln,delta}.png (N09)
 
 - **Steering-VAT raises the en->zh steering threshold 4x, but stays within what rank-1 ablation predicts** (Qwen3-1.7B,
   LoRA, l = 14, 3 seeds). s50 along v 0.060 -> 0.22-0.24 (about 2x the largest training push); KL8 along v at s0 falls to
